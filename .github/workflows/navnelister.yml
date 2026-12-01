@@ -1,0 +1,51 @@
+name: Navnelister (navneforslag)
+
+# Bygger de små navnelister, som Erindra-appen foreslår medicinnavne fra, mens man taster
+# ("Hvad hedder den?"). Én fil pr. land: names-dk/no/us.json.gz. Telefonen henter hele filen for sit
+# land og søger lokalt, så intet af det, brugeren taster, sendes nogen steder.
+#
+# Filerne lægges på det faste release-tag "navnelister" og markeres IKKE som latest: appens
+# medicinpris-download bruger releases/latest, og det må denne workflow aldrig flytte.
+on:
+  schedule:
+    - cron: "0 6 * * 2"   # hver tirsdag kl. 06:00 UTC (dagen efter medicinpris-kadencen)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Installer afhængigheder
+        run: pip install -r requirements.txt
+
+      - name: Hent seneste medicinpris-datasæt (kilde til den danske liste)
+        run: curl -fsSL -o medicinpriser.json.gz "https://github.com/${{ github.repository }}/releases/latest/download/medicinpriser.json.gz"
+
+      - name: Danmark
+        run: python build_names.py --country dk --medicinpriser medicinpriser.json.gz --out names-dk.json.gz
+
+      - name: Norge (FEST)
+        run: python build_names.py --country no --out names-no.json.gz
+
+      - name: USA (RxTerms)
+        run: python build_names.py --country us --out names-us.json.gz
+
+      - name: Udgiv på tagget navnelister
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: navnelister
+          name: Navnelister til navneforslag
+          make_latest: "false"
+          files: |
+            names-dk.json.gz
+            names-no.json.gz
+            names-us.json.gz
