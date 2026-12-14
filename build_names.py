@@ -364,6 +364,9 @@ def ca_title(name: str) -> str:
 def _ca_clean(name: str) -> str:
     name = PAREN_ANY.sub("", name or "")
     name = GB_STRENGTH.sub("", name).strip(" ,;-")
+    name = re.sub(r"-\d.*$", "", name)  # "ATORVASTATIN-10" -> "ATORVASTATIN"
+    if not name[:1].isalpha():
+        return ""  # "0.9% SODIUM CHLORIDE ...", "*SARSCOV2 ..." are not names anyone types
     name = re.sub(r"\s+(NO|N[O°]\.?)$", "", name, flags=re.IGNORECASE)  # "... NO 3" -> "..."
     return ca_title(name.strip(" ,;-"))
 
@@ -374,10 +377,11 @@ def _is_house_generic(name: str, substance: str | None) -> bool:
     if not substance:
         return False
     n, sub = name.casefold(), substance.casefold()
-    if not n.endswith(sub) or n == sub:
+    if n == sub:
         return False
-    prefix = n[: -len(sub)].strip(" -")
-    return bool(prefix) and " " not in prefix and len(prefix) <= 8
+    # "<tag>-<substance>[ <form words>]" or "<tag> <substance>[ ...]", tag one short word.
+    m = re.match(r"([^\s-]{1,8})[\s-]+(.*)$", n)
+    return bool(m) and m.group(2).startswith(sub)
 
 
 def ca_pairs_from_texts(drug: str, status: str, ingred: str):
@@ -397,6 +401,8 @@ def ca_pairs_from_texts(drug: str, status: str, ingred: str):
             continue
         ings = sorted(set(ingredients.get(code, [])))
         substance = ca_title(ings[0]) if len(ings) == 1 else None
+        if substance and not substance[:1].isalpha():
+            substance = None
         if substance and substance.casefold() not in seen_generic:
             seen_generic.add(substance.casefold())
             yield substance, None
