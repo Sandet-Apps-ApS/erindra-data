@@ -52,7 +52,7 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -63,6 +63,7 @@ SOURCES = {
     "ie": "Health Products Regulatory Authority (HPRA), CC BY 4.0",
     "fr": "Base de données publique des médicaments (ANSM, HAS, UNCAM)",
     "nz": "Pharmac, Pharmaceutical Schedule, CC BY 4.0",
+    "it": "Agenzia Italiana del Farmaco (AIFA), CC BY 4.0",
 }
 
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
@@ -72,6 +73,7 @@ DPD_MARKETED_URL = ("https://www.canada.ca/content/dam/hc-sc/documents/services/
                     "drug-product-database/allfiles.zip")
 HPRA_HUMAN_URL = "https://assets.hpra.ie/products/xml/latestHumanlist.xml"
 BDPM_BASE = "https://base-donnees-publique.medicaments.gouv.fr/download/file/"
+AIFA_CONFEZIONI_URL = "https://drive.aifa.gov.it/farmaci/confezioni_fornitura.csv"
 PHARMAC_ARCHIVE = "https://schedule.pharmac.govt.nz/pub/schedule/archive/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
@@ -599,6 +601,54 @@ def _decode_bdpm(b: bytes) -> str:
         return b.decode("cp1252", errors="replace")
 
 
+# --- Italien (AIFA) -----------------------------------------------------------------------------
+
+IT_SALT = {"cloridrato", "bromidrato", "sodico", "sodio", "potassico", "potassio", "calcio", "calcico",
+           "magnesio", "solfato", "maleato", "mesilato", "dimesilato", "besilato", "tartrato", "citrato",
+           "fosfato", "fumarato", "succinato", "acetato", "bromuro", "propionato", "dipropionato",
+           "valerato", "furoato", "iclato", "idrato", "monoidrato", "diidrato", "triidrato", "emiidrato",
+           "sesquiidrato", "anidro", "sale", "di", "ialuronato"}
+
+
+def it_generic(substance: str) -> str:
+    """"ATORVASTATINA CALCIO TRIIDRATO" -> "Atorvastatina"; "SODIO CLORURO" stays."""
+    words = PAREN_ANY.sub("", substance or "").split()
+    while len(words) > 1 and words[-1].casefold() in IT_SALT:
+        words.pop()
+    g = " ".join(words).lower()
+    return g[:1].upper() + g[1:]
+
+
+def it_pairs_from_text(text: str):
+    """AIFA's register of medicine packs ("Anagrafica"): products with STATO_AMMINISTRATIVO
+    "Autorizzata". Name = DENOMINAZIONE (title-cased), substance = PA_ASSOCIATI when it is one
+    substance. Generics named after the substance plus a company ("ATORVASTATINA DOC") collapse
+    to the substance."""
+    seen_generic = set()
+    seen_name = set()
+    for r in csv.DictReader(io.StringIO(text), delimiter=";"):
+        if (r.get("STATO_AMMINISTRATIVO") or "").strip().casefold() != "autorizzata":
+            continue
+        denom = (r.get("DENOMINAZIONE") or "").strip()
+        pa = (r.get("PA_ASSOCIATI") or "").strip()
+        key = (denom, pa)
+        if key in seen_name:
+            continue  # one row per pack; the name repeats
+        seen_name.add(key)
+        single = pa and "/" not in pa and pa.upper() not in ("N.D.", "ND")
+        generic = it_generic(pa) if single else None
+        if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
+            seen_generic.add(generic.casefold())
+            yield generic, None
+        name = _ca_clean(denom)
+        if len(name) < 2:
+            continue
+        if generic and (_fold_ascii(name).startswith(_fold_ascii(generic))
+                        or _is_house_generic(name, generic)):
+            continue
+        yield name, generic
+
+
 # --- New Zealand (Pharmac Pharmaceutical Schedule) ----------------------------------------------
 
 NZ_RELEASE = re.compile(r"\s+(extended|modified|sustained|controlled|prolonged|delayed)[- ]release\b.*$",
@@ -676,14 +726,22 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
     ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie/nz: a local XML, instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
-    if args.country == "fr":
+    if args.country == "it":
+        import requests
+        if args.source_file:
+            blob = open(args.source_file, "rb").read()
+        else:
+            print(f"Henter {AIFA_CONFEZIONI_URL}", file=sys.stderr)
+            blob = download(requests.Session(), AIFA_CONFEZIONI_URL)
+        pairs = it_pairs_from_text(_decode_bdpm(blob))
+    elif args.country == "fr":
         import requests
         s = requests.Session()
         texts = []

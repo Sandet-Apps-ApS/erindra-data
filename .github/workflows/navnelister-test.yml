@@ -25,17 +25,12 @@ jobs:
       - name: Installer afhængigheder
         run: pip install -r requirements.txt
 
-      - name: Midlertidig undersøgelse af ES-kilde (fjernes)
+      - name: Midlertidig undersøgelse af ES-licens (fjernes)
         run: |
           set +e
           mkdir -p /tmp/probe && cd /tmp/probe
-          curl -fsSL -A "erindra-data build" -o presc.zip https://listadomedicamentos.aemps.gob.es/prescripcion.zip
-          unzip -p presc.zip Prescripcion.xml | head -c 6000; echo
-          unzip -p presc.zip Prescripcion.xml | grep -m3 -i -B3 -A40 "<des_nomco>CONCERTA\|<des_prese>CONCERTA" | head -120
-          unzip -p presc.zip DICCIONARIO_SITUACION_REGISTRO.xml
-          unzip -p presc.zip DICCIONARIO_PRINCIPIOS_ACTIVOS.xml | head -c 1200; echo
-          curl -fsSL -o aviso.pdf https://app-docs.aemps.es/cima/nomenclator/Aviso_Legal_Nomenclator.pdf; echo "aviso: $?"
-          pip install -q pypdf && python -c "import pypdf;r=pypdf.PdfReader('aviso.pdf');print('\n'.join(p.extract_text() for p in r.pages)[:5000])"
+          curl -fsSL -o aviso.pdf https://app-docs.aemps.es/cima/nomenclator/Aviso_Legal_Nomenclator.pdf
+          pip install -q pypdf && python -c "import pypdf;r=pypdf.PdfReader('aviso.pdf');print('\n'.join(p.extract_text() for p in r.pages)[1800:14000])"
 
       - name: Unit tests
         run: python -m unittest discover -p "test_build_names_*.py" -v
