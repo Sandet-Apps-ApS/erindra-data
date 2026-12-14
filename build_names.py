@@ -10,6 +10,7 @@ Usage:
   python build_names.py --country dk --medicinpriser medicinpriser.json.gz --out names-dk.json.gz
   python build_names.py --country no --out names-no.json.gz
   python build_names.py --country us --out names-us.json.gz
+  TRUD_API_KEY=... python build_names.py --country gb --out names-gb.json.gz
 
 Sources:
   dk  Lægemiddelstyrelsen / Medicinpriser, via this repo's own medicinpriser.json.gz.
@@ -18,6 +19,9 @@ Sources:
   us  RxTerms (U.S. National Library of Medicine, NLM), derived from RxNorm's Current Prescribable
       Content. Public domain; the app carries NLM's requested statement and never implies an
       endorsement.
+  gb  NHS Dictionary of Medicines and Devices (dm+d), NHS Business Services Authority, fetched
+      from NHS England's TRUD (item 24, free account + API key in TRUD_API_KEY). Open Government
+      Licence v3.0; the app names the source and the licence.
 
 Wire format (what the app decodes):
   {"country": "no", "version": "2026-12-01", "source": "...", "names": [["Ritalin", "metylfenidat"], ["Paracet", null], ...]}
@@ -37,17 +41,19 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
     "no": "Direktoratet for medisinske produkter (DMP), FEST, NLOD 2.0",
     "us": "U.S. National Library of Medicine (NLM), RxTerms",
+    "gb": "NHS Business Services Authority, dm+d, Open Government Licence v3.0",
 }
 
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
             "fest/festfiler/fest251.zip")
 RXTERMS_BASE = "https://data.lhncbc.nlm.nih.gov/public/rxterms/release/"
+TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
 # Manufacturer in quotes: Methylphenidat "Sandoz" -> Methylphenidat.
 QUOTED = re.compile(r'\s*["“”][^"“”]*["“”]')
@@ -201,6 +207,118 @@ def latest_rxterms_url(session) -> str:
     raise SystemExit("Fandt ingen RxTerms-udgivelse det seneste år.")
 
 
+# --- Storbritannien (dm+d) ---------------------------------------------------------------------
+
+# dm+d AMP availability: 0001 None (normally available), 0002 Restricted availability. Everything
+# else (individual patient supply, imported, clinical trial, special, extemp, not available) is out.
+GB_AVAILABLE = {"0001", "0002"}
+# The first word that carries a digit starts the strength: "Lipitor 20mg tablets" -> "Lipitor".
+GB_STRENGTH = re.compile(r"\s+\S*\d.*$")
+
+
+def _records(stream, record_tag: str):
+    """Yields one dict (child tag -> text) per <record_tag> element in a dm+d XML file."""
+    for _, elem in iterparse(stream, events=("end",)):
+        if _local(elem.tag) == record_tag:
+            yield {_local(c.tag): (c.text or "").strip() for c in elem}
+            elem.clear()
+
+
+def _form_tail(vmp_name: str) -> str:
+    """The dose-form words after the last word carrying a digit:
+    "Atorvastatin 20mg tablets" -> "tablets". Empty when the name has no strength."""
+    words = vmp_name.split()
+    for i in range(len(words) - 1, -1, -1):
+        if any(ch.isdigit() for ch in words[i]):
+            return " ".join(words[i + 1:])
+    return ""
+
+
+def gb_trade_name(amp_name: str, vmp_name: str) -> str:
+    """AMP name without strength and dose form: "Calpol Infant 120mg/5ml oral suspension" ->
+    "Calpol Infant"; "Gaviscon Advance oral suspension" (no digit) -> "Gaviscon Advance" by
+    dropping the dose-form words its VMP ends with."""
+    name = GB_STRENGTH.sub("", amp_name).strip()
+    if name != amp_name.strip():
+        return name
+    tail = _form_tail(vmp_name)
+    if tail and name.lower().endswith(" " + tail.lower()):
+        return name[: -len(tail) - 1].strip()
+    return name
+
+
+def gb_pairs_from_files(vtm_stream, vmp_stream, amp_stream):
+    """Names from dm+d: every trade name (AMP) that is normally available, plus the generic name
+    (VTM) behind it. Devices and appliances have no VTM and are skipped, as are invalid entries."""
+    vtm = {r["VTMID"]: r["NM"] for r in _records(vtm_stream, "VTM")
+           if r.get("VTMID") and r.get("NM") and not r.get("INVALID")}
+    vmp = {}
+    for r in _records(vmp_stream, "VMP"):
+        if r.get("INVALID") or r.get("VTMID") not in vtm:
+            continue
+        vmp[r["VPID"]] = (r.get("NM", ""), vtm[r["VTMID"]])
+    seen_generic = set()
+    for r in _records(amp_stream, "AMP"):
+        if r.get("INVALID") or r.get("AVAIL_RESTRICTCD") not in GB_AVAILABLE:
+            continue
+        v = vmp.get(r.get("VPID"))
+        if not v or not r.get("NM"):
+            continue
+        vmp_name, generic = v
+        if generic not in seen_generic:
+            seen_generic.add(generic)
+            yield generic, None
+        if r["NM"].strip().casefold() == vmp_name.strip().casefold():
+            continue  # a generic product: its name is the generic name, already yielded
+        name = gb_trade_name(r["NM"], vmp_name)
+        if name and name.casefold() != generic.casefold():
+            yield name, generic
+
+
+def _find_member(zips, prefix: str):
+    """The dm+d file whose name starts with prefix (f_vtm2_, f_vmp2_, f_amp2_), looking inside
+    nested zips too. Returns its bytes."""
+    for z in zips:
+        for n in z.namelist():
+            base = n.rsplit("/", 1)[-1].lower()
+            if base.startswith(prefix) and base.endswith(".xml"):
+                return z.read(n)
+    for z in zips:
+        for n in z.namelist():
+            if n.lower().endswith(".zip"):
+                inner = zipfile.ZipFile(io.BytesIO(z.read(n)))
+                found = _find_member([inner], prefix)
+                if found is not None:
+                    return found
+    return None
+
+
+def gb_pairs(zip_bytes: bytes):
+    z = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    files = {p: _find_member([z], p) for p in ("f_vtm2_", "f_vmp2_", "f_amp2_")}
+    missing = [p for p, b in files.items() if b is None]
+    if missing:
+        raise SystemExit(f"dm+d-zip mangler {missing}: {z.namelist()[:20]}")
+    yield from gb_pairs_from_files(io.BytesIO(files["f_vtm2_"]), io.BytesIO(files["f_vmp2_"]),
+                                   io.BytesIO(files["f_amp2_"]))
+
+
+def latest_dmd_url(session) -> str:
+    import os
+    key = os.environ.get("TRUD_API_KEY", "").strip()
+    if not key:
+        raise SystemExit("TRUD_API_KEY mangler (gratis konto på isd.digital.nhs.uk, abonnement på dm+d).")
+    r = session.get(TRUD_DMD_RELEASES.format(key=key), headers=UA, timeout=60)
+    if r.status_code != 200:
+        # Never print the URL: it contains the key.
+        raise SystemExit(f"TRUD svarede {r.status_code}. Er API-nøglen gyldig, og abonnerer kontoen på dm+d?")
+    releases = r.json().get("releases") or []
+    if not releases or not releases[0].get("archiveFileUrl"):
+        raise SystemExit("TRUD returnerede ingen dm+d-udgivelse.")
+    print(f"dm+d-udgivelse {releases[0].get('releaseDate')}", file=sys.stderr)
+    return releases[0]["archiveFileUrl"]
+
+
 def download(session, url: str) -> bytes:
     r = session.get(url, headers=UA, timeout=600)
     r.raise_for_status()
@@ -209,10 +327,10 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
-    ap.add_argument("--source-file", help="no/us: a local zip instead of downloading")
+    ap.add_argument("--source-file", help="no/us/gb: a local zip instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
@@ -226,10 +344,19 @@ def main():
         else:
             import requests
             s = requests.Session()
-            url = FEST_URL if args.country == "no" else latest_rxterms_url(s)
-            print(f"Henter {url}", file=sys.stderr)
-            blob = download(s, url)
-        pairs = no_pairs(blob) if args.country == "no" else us_pairs(blob)
+            if args.country == "gb":
+                url = latest_dmd_url(s)
+                print("Henter dm+d fra TRUD", file=sys.stderr)  # the URL may carry the key
+            else:
+                url = FEST_URL if args.country == "no" else latest_rxterms_url(s)
+                print(f"Henter {url}", file=sys.stderr)
+            try:
+                blob = download(s, url)
+            except Exception as e:  # noqa: BLE001 — the TRUD archive URL carries the key; never log it
+                if args.country == "gb":
+                    raise SystemExit(f"dm+d-download fejlede ({type(e).__name__}).") from None
+                raise
+        pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs}[args.country](blob)
 
     result = finalize(pairs, args.country)
     raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
