@@ -34,12 +34,16 @@ jobs:
       - name: Byg Irland (HPRA) for real
         run: python build_names.py --country ie --out names-ie.json.gz
 
+      - name: Byg Frankrig (BDPM) for real
+        run: python build_names.py --country fr --out names-fr.json.gz
+
       - name: Stikprøver
         run: |
           python - <<'PY'
           import gzip, json
           probes = {"ca": ["Lipitor", "Vyvanse", "Concerta", "Tylenol", "Advil", "Yaz", "Alesse", "Synthroid", "Atorvastatin", "Apo-"],
-                    "ie": ["Tyvense", "Yasmin", "Leonore", "Concerta", "Panadol", "Nurofen", "Calpol", "Lipitor", "Atorvastatin", "Eltroxin"]}
+                    "ie": ["Tyvense", "Yasmin", "Leonore", "Concerta", "Panadol", "Nurofen", "Calpol", "Lipitor", "Atorvastatin", "Eltroxin"],
+                    "fr": ["Doliprane", "Dafalgan", "Efferalgan", "Ritaline", "Leeloo", "Optilova", "Tahor", "Levothyrox", "Spasfon", "Paracétamol", "Atorvastatine"]}
           for c, qs in probes.items():
               d = json.load(gzip.open(f"names-{c}.json.gz"))
               names = d["names"]

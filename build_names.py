@@ -13,6 +13,7 @@ Usage:
   TRUD_API_KEY=... python build_names.py --country gb --out names-gb.json.gz
   python build_names.py --country ca --out names-ca.json.gz
   python build_names.py --country ie --out names-ie.json.gz
+  python build_names.py --country fr --out names-fr.json.gz
 
 Sources:
   dk  Lægemiddelstyrelsen / Medicinpriser, via this repo's own medicinpriser.json.gz.
@@ -28,6 +29,9 @@ Sources:
       Government Licence – Canada; the app names the source and the licence.
   ie  Health Products Regulatory Authority (HPRA), list of authorised human medicines
       (latestHumanlist.xml, updated daily). CC BY 4.0 (data.gov.ie); the app names the source.
+  fr  Base de données publique des médicaments (BDPM: ANSM, HAS, UNCAM), CIS_bdpm.txt and
+      CIS_COMPO_bdpm.txt. Licence BDPM / Licence Ouverte: cite the source and the update date,
+      never imply endorsement. Only medicines with an active authorisation that are marketed.
 
 Wire format (what the app decodes):
   {"country": "no", "version": "2026-12-01", "source": "...", "names": [["Ritalin", "metylfenidat"], ["Paracet", null], ...]}
@@ -47,7 +51,7 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -56,6 +60,7 @@ SOURCES = {
     "gb": "NHS Business Services Authority, dm+d, Open Government Licence v3.0",
     "ca": "Health Canada, Drug Product Database, Open Government Licence - Canada",
     "ie": "Health Products Regulatory Authority (HPRA), CC BY 4.0",
+    "fr": "Base de données publique des médicaments (ANSM, HAS, UNCAM)",
 }
 
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
@@ -64,6 +69,7 @@ RXTERMS_BASE = "https://data.lhncbc.nlm.nih.gov/public/rxterms/release/"
 DPD_MARKETED_URL = ("https://www.canada.ca/content/dam/hc-sc/documents/services/"
                     "drug-product-database/allfiles.zip")
 HPRA_HUMAN_URL = "https://assets.hpra.ie/products/xml/latestHumanlist.xml"
+BDPM_BASE = "https://base-donnees-publique.medicaments.gouv.fr/download/file/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
 # Manufacturer in quotes: Methylphenidat "Sandoz" -> Methylphenidat.
@@ -509,6 +515,87 @@ def ie_pairs(xml_bytes: bytes):
     yield from ie_pairs_from_xml(io.BytesIO(xml_bytes))
 
 
+# --- Frankrig (BDPM) ----------------------------------------------------------------------------
+
+# Salt and hydrate words in French substance names: "ATORVASTATINE CALCIQUE TRIHYDRATÉE" ->
+# "Atorvastatine", "CHLORHYDRATE DE MÉTHYLPHÉNIDATE" -> "Méthylphénidate".
+FR_SALT = {"calcique", "sodique", "potassique", "magnésien", "magnesien", "monosodique",
+           "disodique", "trihydraté", "trihydrate", "trihydratée", "dihydraté", "dihydratée",
+           "monohydraté", "monohydratée", "hémihydraté", "hemihydrate", "sesquihydraté",
+           "anhydre", "base", "(forme", "sel", "hydraté", "hydratée"}
+FR_SALT_PREFIX = re.compile(r"^(chlorhydrate|bromhydrate|sulfate|maléate|maleate|mésilate|mesilate|"
+                            r"bésilate|besilate|tartrate|citrate|phosphate|fumarate|succinate|"
+                            r"acétate|acetate|dimésilate|dimesilate|hyclate|valérate|propionate|"
+                            r"dipropionate|furoate|chlorure|bromure)\s+(de\s+|d')", re.IGNORECASE)
+
+
+def fr_generic(substance: str) -> str:
+    s = PAREN_ANY.sub("", substance or "").strip()
+    s = FR_SALT_PREFIX.sub("", s)
+    words = s.split()
+    while len(words) > 1 and words[-1].casefold() in FR_SALT:
+        words.pop()
+    g = " ".join(words)
+    g = g.lower()
+    return g[:1].upper() + g[1:]
+
+
+def _bdpm_rows(text: str):
+    for line in text.splitlines():
+        if line.strip():
+            yield [c.strip() for c in line.split("\t")]
+
+
+def fr_pairs_from_texts(cis: str, compo: str):
+    """Medicines with an active authorisation that are marketed ("Commercialisée"). The name is the
+    part of the denomination before the strength and the comma: "DOLIPRANE 1000 mg, comprimé" ->
+    "Doliprane". Homeopathic dilutions are left out. Generics named after their substance plus a
+    lab ("PARACETAMOL BIOGARAN") collapse to the substance."""
+    subs: dict[str, dict[str, list[str]]] = {}
+    for r in _bdpm_rows(compo):
+        if len(r) < 7 or not r[3]:
+            continue
+        kind = r[6].upper()  # SA active substance, FT therapeutic fraction (preferred)
+        subs.setdefault(r[0], {}).setdefault(kind, []).append(r[3])
+    seen_generic = set()
+    for r in _bdpm_rows(cis):
+        if len(r) < 7:
+            continue
+        code, denom, statut, etat = r[0], r[1], r[4], r[6]
+        if "active" not in statut.casefold() or etat.casefold() != "commercialisée":
+            continue
+        if "dilution" in denom.casefold():
+            continue  # homeopathy: "ARNICA MONTANA BOIRON, degré de dilution compris entre ..."
+        comp = subs.get(code, {})
+        names = sorted({fr_generic(x) for x in (comp.get("FT") or comp.get("SA") or [])})
+        generic = names[0] if len(names) == 1 else None
+        if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
+            seen_generic.add(generic.casefold())
+            yield generic, None
+        name = denom.split(",", 1)[0]
+        name = GB_STRENGTH.sub("", name).strip(" ,;-")
+        if not name[:1].isalpha():
+            continue
+        name = ca_title(name)
+        if generic and name.casefold().startswith(generic.casefold()):
+            continue
+        if generic and _fold_ascii(name).startswith(_fold_ascii(generic)):
+            continue  # "Paracetamol Biogaran" vs "Paracétamol"
+        yield name, generic
+
+
+def _fold_ascii(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", s.casefold()) if not unicodedata.combining(c))
+
+
+def _decode_bdpm(b: bytes) -> str:
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError:
+        return b.decode("cp1252", errors="replace")
+
+
 def download(session, url: str) -> bytes:
     r = session.get(url, headers=UA, timeout=600)
     r.raise_for_status()
@@ -517,14 +604,22 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
     ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie: a local XML, instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
-    if args.country == "dk":
+    if args.country == "fr":
+        import requests
+        s = requests.Session()
+        texts = []
+        for f in ("CIS_bdpm.txt", "CIS_COMPO_bdpm.txt"):
+            print(f"Henter {BDPM_BASE}{f}", file=sys.stderr)
+            texts.append(_decode_bdpm(download(s, BDPM_BASE + f)))
+        pairs = fr_pairs_from_texts(*texts)
+    elif args.country == "dk":
         if not args.medicinpriser:
             raise SystemExit("--medicinpriser kræves for dk")
         pairs = dk_pairs(args.medicinpriser)
