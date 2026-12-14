@@ -37,13 +37,18 @@ jobs:
       - name: Byg Frankrig (BDPM) for real
         run: python build_names.py --country fr --out names-fr.json.gz
 
+      - name: Byg New Zealand (Pharmac) for real
+        run: python build_names.py --country nz --out names-nz.json.gz
+
       - name: Stikprøver
         run: |
           python - <<'PY'
           import gzip, json
           probes = {"ca": ["Lipitor", "Vyvanse", "Concerta", "Tylenol", "Advil", "Yaz", "Alesse", "Synthroid", "Atorvastatin", "Apo-"],
                     "ie": ["Tyvense", "Yasmin", "Leonore", "Concerta", "Panadol", "Nurofen", "Calpol", "Lipitor", "Atorvastatin", "Eltroxin"],
-                    "fr": ["Doliprane", "Dafalgan", "Efferalgan", "Ritaline", "Leeloo", "Optilova", "Tahor", "Levothyrox", "Spasfon", "Paracétamol", "Atorvastatine"]}
+                    "fr": ["Doliprane", "Dafalgan", "Efferalgan", "Ritaline", "Leeloo", "Optilova", "Tahor", "Levothyrox", "Spasfon", "Paracétamol", "Atorvastatine"],
+                    "nz": ["Concerta", "Ritalin", "Rubifen", "Lorstat", "Eltroxin", "Synthroid", "Paracetamol", "Atorvastatin", "Apo-", "Arrow",
+                           "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"]}
           for c, qs in probes.items():
               d = json.load(gzip.open(f"names-{c}.json.gz"))
               names = d["names"]
@@ -53,6 +58,8 @@ jobs:
                   print(f"{q:>12}: {hits}")
               digits = [n[0] for n in names if any(ch.isdigit() for ch in n[0])]
               print(f"Navne med tal: {len(digits)} {digits[:10]}")
+              long_subs = sorted({n[1] for n in names if n[1] and len(n[1].split()) > 2})
+              print(f"Lange stoffer: {len(long_subs)} {long_subs[:15]}")
           PY
 
       - uses: actions/upload-artifact@v4

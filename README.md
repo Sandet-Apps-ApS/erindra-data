@@ -26,5 +26,7 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
 - `names-fr.json.gz` fra Base de données publique des médicaments (ANSM, HAS, UNCAM), kun markedsførte
   lægemidler med aktiv tilladelse. Licence BDPM: kilde og opdateringsdato skal nævnes, ingen antydning af
   anbefaling (appen viser listens dato i kildelinjen).
+- `names-nz.json.gz` fra Pharmac, Pharmaceutical Schedule (Community Schedule, tilskudsberettigede
+  lægemidler, månedlig XML), CC BY 4.0. Pharmac skal nævnes som kilde (tekst, ikke logo).
 
 Listerne indeholder kun navn og aktivt stof. Telefonen henter hele filen og søger lokalt.

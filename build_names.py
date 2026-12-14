@@ -47,11 +47,12 @@ import re
 import sys
 import zipfile
 from datetime import date
+from xml.etree import ElementTree
 from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -61,6 +62,7 @@ SOURCES = {
     "ca": "Health Canada, Drug Product Database, Open Government Licence - Canada",
     "ie": "Health Products Regulatory Authority (HPRA), CC BY 4.0",
     "fr": "Base de données publique des médicaments (ANSM, HAS, UNCAM)",
+    "nz": "Pharmac, Pharmaceutical Schedule, CC BY 4.0",
 }
 
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
@@ -70,6 +72,7 @@ DPD_MARKETED_URL = ("https://www.canada.ca/content/dam/hc-sc/documents/services/
                     "drug-product-database/allfiles.zip")
 HPRA_HUMAN_URL = "https://assets.hpra.ie/products/xml/latestHumanlist.xml"
 BDPM_BASE = "https://base-donnees-publique.medicaments.gouv.fr/download/file/"
+PHARMAC_ARCHIVE = "https://schedule.pharmac.govt.nz/pub/schedule/archive/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
 # Manufacturer in quotes: Methylphenidat "Sandoz" -> Methylphenidat.
@@ -596,6 +599,75 @@ def _decode_bdpm(b: bytes) -> str:
         return b.decode("cp1252", errors="replace")
 
 
+# --- New Zealand (Pharmac Pharmaceutical Schedule) ----------------------------------------------
+
+NZ_RELEASE = re.compile(r"\s+(extended|modified|sustained|controlled|prolonged|delayed)[- ]release\b.*$",
+                        re.IGNORECASE)
+
+
+def nz_generic(chemical: str) -> str:
+    """"Methylphenidate hydrochloride extended-release" -> "Methylphenidate";
+    "Bendroflumethiazide [bendrofluazide]" -> "Bendroflumethiazide"."""
+    c = re.sub(r"\s*\[[^\]]*\]", "", chemical)
+    c = NZ_RELEASE.sub("", c).strip(" ,;-")
+    return ie_generic(c)
+
+
+def nz_pairs_from_xml(stream):
+    """Pharmac's Community Pharmaceutical Schedule (funded medicines): every chemical, plus each
+    brand under it. The <Delisted> part is left out. A brand that is just the chemical with a
+    company tag ("Apo-Atorvastatin") collapses to the chemical."""
+    root = ElementTree.parse(stream).getroot()
+    seen_generic = set()
+    for section in root:
+        if _local(section.tag) != "Section":
+            continue  # Front, Delisted
+        sname = next((c.text or "" for c in section if _local(c.tag) == "Name"), "")
+        if "special food" in sname.casefold():
+            continue  # enteral feeds and formulas, not medicines anyone sets a reminder for by name
+        for chem in section.iter():
+            if _local(chem.tag) != "Chemical":
+                continue
+            cname = next((c.text or "" for c in chem if _local(c.tag) == "Name"), "").strip()
+            single = cname and not re.search(r"\b(with|and)\b|,|\+", cname, re.IGNORECASE)
+            generic = nz_generic(cname) if single else None
+            if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
+                seen_generic.add(generic.casefold())
+                yield generic, None
+            for brand in chem.iter():
+                if _local(brand.tag) != "Brand":
+                    continue
+                bname = next((c.text or "" for c in brand if _local(c.tag) == "Name"), "")
+                name = _ca_clean(bname)
+                if len(name) < 2:
+                    continue
+                if generic and (name.casefold() == generic.casefold()
+                                or name.casefold().startswith(cname.casefold())
+                                or _is_house_generic(name, generic)):
+                    continue
+                yield name, generic
+
+
+def nz_pairs(xml_bytes: bytes):
+    yield from nz_pairs_from_xml(io.BytesIO(xml_bytes))
+
+
+def latest_pharmac_url(session) -> str:
+    """Newest Schedule_<date>.xml whose date has started (Pharmac publishes ~a week ahead)."""
+    today = date.today().isoformat()
+    for year in (date.today().year, date.today().year - 1):
+        r = session.get(f"{PHARMAC_ARCHIVE}{year}/", headers=UA, timeout=60)
+        if r.status_code == 404:
+            continue
+        r.raise_for_status()
+        dates = sorted(d for d in set(re.findall(r'href="(?:[^"]*/)?(\d{4}-\d{2}-\d{2})/?"', r.text)) if d <= today)
+        if dates:
+            d = dates[-1]
+            return f"{PHARMAC_ARCHIVE}{year}/{d}/Schedule_{d}.xml"
+        print(f"nz: {year}/ gav {r.status_code}, {len(r.text)} tegn: {r.text[:300]!r}", file=sys.stderr)
+    raise SystemExit("nz: fandt ingen Pharmac-skemafil.")
+
+
 def download(session, url: str) -> bytes:
     r = session.get(url, headers=UA, timeout=600)
     r.raise_for_status()
@@ -604,10 +676,10 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
-    ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie: a local XML, instead of downloading")
+    ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie/nz: a local XML, instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
@@ -632,6 +704,9 @@ def main():
             if args.country == "gb":
                 url = latest_dmd_url(s)
                 print("Henter dm+d fra TRUD", file=sys.stderr)  # the URL may carry the key
+            elif args.country == "nz":
+                url = latest_pharmac_url(s)
+                print(f"Henter {url}", file=sys.stderr)
             elif args.country in ("ca", "ie"):
                 url = DPD_MARKETED_URL if args.country == "ca" else HPRA_HUMAN_URL
                 print(f"Henter {url}", file=sys.stderr)
@@ -644,7 +719,8 @@ def main():
                 if args.country == "gb":
                     raise SystemExit(f"dm+d-download fejlede ({type(e).__name__}).") from None
                 raise
-        pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs, "ca": ca_pairs, "ie": ie_pairs}[args.country](blob)
+        pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs, "ca": ca_pairs, "ie": ie_pairs,
+                 "nz": nz_pairs}[args.country](blob)
 
     result = finalize(pairs, args.country)
     raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
