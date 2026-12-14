@@ -31,21 +31,27 @@ jobs:
       - name: Byg Canada (Health Canada DPD) for real
         run: python build_names.py --country ca --out names-ca.json.gz
 
+      - name: Byg Irland (HPRA) for real
+        run: python build_names.py --country ie --out names-ie.json.gz
+
       - name: Stikprøver
         run: |
           python - <<'PY'
           import gzip, json
-          d = json.load(gzip.open("names-ca.json.gz"))
-          names = d["names"]
-          print(f"{len(names)} navne, version {d['version']}")
-          for q in ["Lipitor", "Vyvanse", "Concerta", "Tylenol", "Advil", "Yaz", "Alesse", "Synthroid", "Atorvastatin", "Apo-"]:
-              hits = [n for n in names if n[0].lower().startswith(q.lower())][:6]
-              print(f"{q:>12}: {hits}")
-          digits = [n[0] for n in names if any(c.isdigit() for c in n[0])]
-          print(f"Navne med tal: {len(digits)} {digits[:10]}")
+          probes = {"ca": ["Lipitor", "Vyvanse", "Concerta", "Tylenol", "Advil", "Yaz", "Alesse", "Synthroid", "Atorvastatin", "Apo-"],
+                    "ie": ["Tyvense", "Yasmin", "Leonore", "Concerta", "Panadol", "Nurofen", "Calpol", "Lipitor", "Atorvastatin", "Eltroxin"]}
+          for c, qs in probes.items():
+              d = json.load(gzip.open(f"names-{c}.json.gz"))
+              names = d["names"]
+              print(f"== {c}: {len(names)} navne, version {d['version']}")
+              for q in qs:
+                  hits = [n for n in names if n[0].lower().startswith(q.lower())][:6]
+                  print(f"{q:>12}: {hits}")
+              digits = [n[0] for n in names if any(ch.isdigit() for ch in n[0])]
+              print(f"Navne med tal: {len(digits)} {digits[:10]}")
           PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: names-ca
-          path: names-ca.json.gz
+          name: navnelister
+          path: names-*.json.gz
