@@ -1,7 +1,7 @@
 name: Navnelister (navneforslag)
 
 # Bygger de små navnelister, som Erindra-appen foreslår medicinnavne fra, mens man taster
-# ("Hvad hedder den?"). Én fil pr. land: names-dk/no/us.json.gz. Telefonen henter hele filen for sit
+# ("Hvad hedder den?"). Én fil pr. land: names-dk/no/us/gb/ca.json.gz. Telefonen henter hele filen for sit
 # land og søger lokalt, så intet af det, brugeren taster, sendes nogen steder.
 #
 # Filerne lægges på det faste release-tag "navnelister" og markeres IKKE som latest: appens
@@ -17,6 +17,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      TRUD_API_KEY: ${{ secrets.TRUD_API_KEY }}
     steps:
       - uses: actions/checkout@v7
 
@@ -39,6 +41,18 @@ jobs:
       - name: USA (RxTerms)
         run: python build_names.py --country us --out names-us.json.gz
 
+      - name: Unit tests (britisk og canadisk liste)
+        run: python -m unittest discover -p "test_build_names_*.py"
+
+      - name: Canada (Health Canada DPD)
+        run: python build_names.py --country ca --out names-ca.json.gz
+
+      # Storbritannien kræver en gratis TRUD-konto (NHS England) med abonnement på dm+d og
+      # repo-secret TRUD_API_KEY. Uden nøglen springes landet over, og de andre lister udgives som før.
+      - name: Storbritannien (dm+d)
+        if: env.TRUD_API_KEY != ''
+        run: python build_names.py --country gb --out names-gb.json.gz
+
       - name: Udgiv på tagget navnelister
         uses: softprops/action-gh-release@v3
         with:
@@ -49,3 +63,5 @@ jobs:
             names-dk.json.gz
             names-no.json.gz
             names-us.json.gz
+            names-gb.json.gz
+            names-ca.json.gz
