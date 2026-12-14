@@ -25,13 +25,6 @@ jobs:
       - name: Installer afhængigheder
         run: pip install -r requirements.txt
 
-      - name: Midlertidig undersøgelse af ES-licens (fjernes)
-        run: |
-          set +e
-          mkdir -p /tmp/probe && cd /tmp/probe
-          curl -fsSL -o aviso.pdf https://app-docs.aemps.es/cima/nomenclator/Aviso_Legal_Nomenclator.pdf
-          pip install -q pypdf && python -c "import pypdf;r=pypdf.PdfReader('aviso.pdf');print('\n'.join(p.extract_text() for p in r.pages)[1800:14000])"
-
       - name: Unit tests
         run: python -m unittest discover -p "test_build_names_*.py" -v
 
@@ -47,6 +40,12 @@ jobs:
       - name: Byg New Zealand (Pharmac) for real
         run: python build_names.py --country nz --out names-nz.json.gz
 
+      - name: Byg Italien (AIFA) for real
+        run: python build_names.py --country it --out names-it.json.gz
+
+      - name: Byg Spanien (AEMPS) for real
+        run: python build_names.py --country es --out names-es.json.gz
+
       - name: Stikprøver
         run: |
           python - <<'PY'
@@ -55,7 +54,9 @@ jobs:
                     "ie": ["Tyvense", "Yasmin", "Leonore", "Concerta", "Panadol", "Nurofen", "Calpol", "Lipitor", "Atorvastatin", "Eltroxin"],
                     "fr": ["Doliprane", "Dafalgan", "Efferalgan", "Ritaline", "Leeloo", "Optilova", "Tahor", "Levothyrox", "Spasfon", "Paracétamol", "Atorvastatine"],
                     "nz": ["Concerta", "Ritalin", "Rubifen", "Lorstat", "Eltroxin", "Synthroid", "Paracetamol", "Atorvastatin", "Apo-", "Arrow",
-                           "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"]}
+                           "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"],
+                    "it": ["Tachipirina", "Moment", "Brufen", "Ritalin", "Medikinet", "Elvanse", "Yasmin", "Loette", "Eutirox", "Torvast", "Paracetamolo", "Atorvastatina"],
+                    "es": ["Gelocatil", "Dalsy", "Espidifen", "Concerta", "Elvanse", "Medikinet", "Yasmin", "Eutirox", "Cardyl", "Paracetamol", "Ibuprofeno", "Atorvastatina"]}
           for c, qs in probes.items():
               d = json.load(gzip.open(f"names-{c}.json.gz"))
               names = d["names"]

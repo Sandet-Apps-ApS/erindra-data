@@ -52,7 +52,7 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000, "es": 2000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -64,6 +64,7 @@ SOURCES = {
     "fr": "Base de données publique des médicaments (ANSM, HAS, UNCAM)",
     "nz": "Pharmac, Pharmaceutical Schedule, CC BY 4.0",
     "it": "Agenzia Italiana del Farmaco (AIFA), CC BY 4.0",
+    "es": "Fuente de la información: Agencia Española de Medicamentos y Productos Sanitarios www.aemps.gob.es",
 }
 
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
@@ -74,6 +75,7 @@ DPD_MARKETED_URL = ("https://www.canada.ca/content/dam/hc-sc/documents/services/
 HPRA_HUMAN_URL = "https://assets.hpra.ie/products/xml/latestHumanlist.xml"
 BDPM_BASE = "https://base-donnees-publique.medicaments.gouv.fr/download/file/"
 AIFA_CONFEZIONI_URL = "https://drive.aifa.gov.it/farmaci/confezioni_fornitura.csv"
+AEMPS_PRESCRIPCION_URL = "https://listadomedicamentos.aemps.gob.es/prescripcion.zip"
 PHARMAC_ARCHIVE = "https://schedule.pharmac.govt.nz/pub/schedule/archive/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
@@ -649,6 +651,88 @@ def it_pairs_from_text(text: str):
         yield name, generic
 
 
+# --- Spanien (AEMPS Nomenclátor de prescripción) -----------------------------------------------
+
+ES_SALT = {"hidrocloruro", "clorhidrato", "bromhidrato", "sodico", "sódico", "sodica", "sódica", "sodio",
+           "potasico", "potásico", "potasio", "calcico", "cálcico", "calcica", "cálcica", "calcio",
+           "magnesico", "magnésico", "magnesio", "sulfato", "maleato", "mesilato", "dimesilato",
+           "besilato", "tartrato", "citrato", "fosfato", "fumarato", "succinato", "acetato", "bromuro",
+           "propionato", "dipropionato", "valerato", "furoato", "hiclato", "hidrato", "monohidrato",
+           "dihidrato", "trihidrato", "hemihidrato", "sesquihidrato", "anhidro", "anhidra"}
+ES_FORM = re.compile(r"\s+(comprimidos?|c[aá]psulas?|soluci[oó]n|suspensi[oó]n|polvo|granulado|jarabe|"
+                     r"crema|pomada|gel|parches?|supositorios?|colirio|gotas|inhalador|aerosol|"
+                     r"inyectable|sobres?|efg|recubiertos?|bucodispersables?|masticables?|"
+                     r"efervescentes?|de|con|para|en)\b.*$", re.IGNORECASE)
+
+
+def es_generic(substance: str) -> str:
+    """"ATORVASTATINA CALCICA TRIHIDRATO" -> "Atorvastatina"; "CLORURO SODICO" stays."""
+    words = PAREN_ANY.sub("", substance or "").split()
+    while len(words) > 1 and words[-1].casefold() in ES_SALT:
+        words.pop()
+    g = " ".join(words).lower()
+    return g[:1].upper() + g[1:]
+
+
+def es_clean(name: str) -> str:
+    name = GB_STRENGTH.sub("", (name or "").strip()).strip(" ,;-/")
+    cut = ES_FORM.sub("", name).strip(" ,;-/")
+    if len(cut) >= 2:
+        name = cut
+    if not name[:1].isalpha():
+        return ""
+    return ca_title(name)
+
+
+def es_pairs_from_files(presc_stream, pa_stream):
+    """Medicines that are authorised (cod_sitreg 1) and marketed (sw_comercializado 1). The name is
+    des_nomco up to the strength or dose form: "CONCERTA 27 mg COMPRIMIDOS ..." -> "Concerta".
+    Generics (sw_generico 1, "EFG") collapse to their single active substance."""
+    substances = {}
+    for rec in _records(pa_stream, "principiosactivos"):
+        if rec.get("nroprincipioactivo") and rec.get("principioactivo"):
+            substances[rec["nroprincipioactivo"]] = rec["principioactivo"]
+    seen_generic = set()
+    seen = set()
+    for _, elem in iterparse(presc_stream, events=("end",)):
+        if _local(elem.tag) != "prescription":
+            continue
+        f = {}
+        pas = []
+        for c in elem.iter():
+            t = _local(c.tag)
+            if t == "cod_principio_activo":
+                pas.append((c.text or "").strip())
+            elif t in ("des_nomco", "sw_comercializado", "cod_sitreg", "sw_generico") and t not in f:
+                f[t] = (c.text or "").strip()
+        elem.clear()
+        if f.get("cod_sitreg") != "1" or f.get("sw_comercializado") != "1":
+            continue
+        pas = sorted(set(pas))
+        generic = es_generic(substances[pas[0]]) if len(pas) == 1 and pas[0] in substances else None
+        if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
+            seen_generic.add(generic.casefold())
+            yield generic, None
+        if f.get("sw_generico") == "1" and generic:
+            continue  # "ATORVASTATINA CINFA 20 mg ... EFG"
+        name = es_clean(f.get("des_nomco", ""))
+        if len(name) < 2 or (name, generic) in seen:
+            continue
+        seen.add((name, generic))
+        if generic and (_fold_ascii(name).startswith(_fold_ascii(generic))
+                        or _is_house_generic(name, generic)):
+            continue
+        yield name, generic
+
+
+def es_pairs(zip_bytes: bytes):
+    z = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    with z.open("DICCIONARIO_PRINCIPIOS_ACTIVOS.xml") as pa:
+        pa_bytes = pa.read()
+    with z.open("Prescripcion.xml") as presc:
+        yield from es_pairs_from_files(presc, io.BytesIO(pa_bytes))
+
+
 # --- New Zealand (Pharmac Pharmaceutical Schedule) ----------------------------------------------
 
 NZ_RELEASE = re.compile(r"\s+(extended|modified|sustained|controlled|prolonged|delayed)[- ]release\b.*$",
@@ -726,7 +810,7 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
     ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie/nz: a local XML, instead of downloading")
@@ -762,6 +846,9 @@ def main():
             if args.country == "gb":
                 url = latest_dmd_url(s)
                 print("Henter dm+d fra TRUD", file=sys.stderr)  # the URL may carry the key
+            elif args.country == "es":
+                url = AEMPS_PRESCRIPCION_URL
+                print(f"Henter {url}", file=sys.stderr)
             elif args.country == "nz":
                 url = latest_pharmac_url(s)
                 print(f"Henter {url}", file=sys.stderr)
@@ -778,7 +865,7 @@ def main():
                     raise SystemExit(f"dm+d-download fejlede ({type(e).__name__}).") from None
                 raise
         pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs, "ca": ca_pairs, "ie": ie_pairs,
-                 "nz": nz_pairs}[args.country](blob)
+                 "nz": nz_pairs, "es": es_pairs}[args.country](blob)
 
     result = finalize(pairs, args.country)
     raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
