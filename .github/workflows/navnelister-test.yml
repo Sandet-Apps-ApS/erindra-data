@@ -58,6 +58,7 @@ jobs:
                   print(f"{q:>12}: {hits}")
               digits = [n[0] for n in names if any(ch.isdigit() for ch in n[0])]
               print(f"Navne med tal: {len(digits)} {digits[:10]}")
+              print("gynon:", [ascii(n[0]) for n in names if "gyn" in n[0].casefold()])
               long_subs = sorted({n[1] for n in names if n[1] and len(n[1].split()) > 2})
               print(f"Lange stoffer: {len(long_subs)} {long_subs[:15]}")
           PY
