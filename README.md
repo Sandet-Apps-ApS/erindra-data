@@ -23,5 +23,8 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
   Open Government Licence – Canada.
 - `names-ie.json.gz` fra Health Products Regulatory Authority (HPRA), godkendte humane lægemidler
   (`latestHumanlist.xml`, opdateres dagligt), CC BY 4.0 via data.gov.ie.
+- `names-fr.json.gz` fra Base de données publique des médicaments (ANSM, HAS, UNCAM), kun markedsførte
+  lægemidler med aktiv tilladelse. Licence BDPM: kilde og opdateringsdato skal nævnes, ingen antydning af
+  anbefaling (appen viser listens dato i kildelinjen).
 
 Listerne indeholder kun navn og aktivt stof. Telefonen henter hele filen og søger lokalt.
