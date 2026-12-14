@@ -601,6 +601,18 @@ def _decode_bdpm(b: bytes) -> str:
 
 # --- New Zealand (Pharmac Pharmaceutical Schedule) ----------------------------------------------
 
+NZ_RELEASE = re.compile(r"\s+(extended|modified|sustained|controlled|prolonged|delayed)[- ]release\b.*$",
+                        re.IGNORECASE)
+
+
+def nz_generic(chemical: str) -> str:
+    """"Methylphenidate hydrochloride extended-release" -> "Methylphenidate";
+    "Bendroflumethiazide [bendrofluazide]" -> "Bendroflumethiazide"."""
+    c = re.sub(r"\s*\[[^\]]*\]", "", chemical)
+    c = NZ_RELEASE.sub("", c).strip(" ,;-")
+    return ie_generic(c)
+
+
 def nz_pairs_from_xml(stream):
     """Pharmac's Community Pharmaceutical Schedule (funded medicines): every chemical, plus each
     brand under it. The <Delisted> part is left out. A brand that is just the chemical with a
@@ -610,12 +622,16 @@ def nz_pairs_from_xml(stream):
     for section in root:
         if _local(section.tag) != "Section":
             continue  # Front, Delisted
+        sname = next((c.text or "" for c in section if _local(c.tag) == "Name"), "")
+        print(f"nz: afsnit {section.get('ID')} {sname}", file=sys.stderr)
+        if "special food" in sname.casefold():
+            continue  # enteral feeds and formulas, not medicines anyone sets a reminder for by name
         for chem in section.iter():
             if _local(chem.tag) != "Chemical":
                 continue
             cname = next((c.text or "" for c in chem if _local(c.tag) == "Name"), "").strip()
             single = cname and not re.search(r"\b(with|and)\b|,|\+", cname, re.IGNORECASE)
-            generic = ie_generic(cname) if single else None
+            generic = nz_generic(cname) if single else None
             if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
                 seen_generic.add(generic.casefold())
                 yield generic, None
