@@ -25,18 +25,17 @@ jobs:
       - name: Installer afhængigheder
         run: pip install -r requirements.txt
 
-      - name: Midlertidig undersøgelse af IT/ES-kilder (fjernes)
+      - name: Midlertidig undersøgelse af ES-kilde (fjernes)
         run: |
           set +e
           mkdir -p /tmp/probe && cd /tmp/probe
-          curl -fsSL -A "erindra-data build" -o conf.csv https://drive.aifa.gov.it/farmaci/confezioni_fornitura.csv; echo "conf: $?"; wc -lc conf.csv; head -c 1500 conf.csv | iconv -f latin1 -t utf-8; echo
-          curl -fsSL -A "erindra-data build" -o pa.csv https://drive.aifa.gov.it/farmaci/PA_confezioni.csv; echo "pa: $?"; wc -lc pa.csv; head -c 800 pa.csv | iconv -f latin1 -t utf-8; echo
-          grep -i -m5 "concerta\|tachipirina\|yasmin" conf.csv | iconv -f latin1 -t utf-8
-          cut -d';' -f1-20 conf.csv | head -1
-          curl -fsSL -A "erindra-data build" -o presc.zip https://listadomedicamentos.aemps.gob.es/prescripcion.zip; echo "presc: $?"; ls -la presc.zip; unzip -l presc.zip | head -30
-          unzip -o -q presc.zip -d presc; for f in presc/*; do echo "== $f"; head -c 1500 "$f"; echo; done 2>/dev/null | head -c 12000
-          curl -fsSL -A "erindra-data build" -o aviso.pdf https://app-docs.aemps.es/cima/nomenclator/Aviso_Legal_Nomenclator.pdf; echo "aviso: $?"; pdftotext aviso.pdf - | head -80
-          curl -fsSL -A "erindra-data build" -o fimea.html https://fimea.fi/en/databases_and_registers/basic-register-xml; echo "fimea: $?"; grep -o 'href="[^"]*\(xml\|zip\|avoin\|open\|lisens\|licen\)[^"]*"' fimea.html | sort -u | head -30
+          curl -fsSL -A "erindra-data build" -o presc.zip https://listadomedicamentos.aemps.gob.es/prescripcion.zip
+          unzip -p presc.zip Prescripcion.xml | head -c 6000; echo
+          unzip -p presc.zip Prescripcion.xml | grep -m3 -i -B3 -A40 "<des_nomco>CONCERTA\|<des_prese>CONCERTA" | head -120
+          unzip -p presc.zip DICCIONARIO_SITUACION_REGISTRO.xml
+          unzip -p presc.zip DICCIONARIO_PRINCIPIOS_ACTIVOS.xml | head -c 1200; echo
+          curl -fsSL -o aviso.pdf https://app-docs.aemps.es/cima/nomenclator/Aviso_Legal_Nomenclator.pdf; echo "aviso: $?"
+          pip install -q pypdf && python -c "import pypdf;r=pypdf.PdfReader('aviso.pdf');print('\n'.join(p.extract_text() for p in r.pages)[:5000])"
 
       - name: Unit tests
         run: python -m unittest discover -p "test_build_names_*.py" -v
