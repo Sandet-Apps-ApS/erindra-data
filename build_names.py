@@ -645,10 +645,11 @@ def latest_pharmac_url(session) -> str:
         if r.status_code == 404:
             continue
         r.raise_for_status()
-        dates = sorted(d for d in set(re.findall(r"(\d{4}-\d{2}-\d{2})/", r.text)) if d <= today)
+        dates = sorted(d for d in set(re.findall(r"(\d{4}-\d{2}-\d{2})", r.text)) if d <= today)
         if dates:
             d = dates[-1]
             return f"{PHARMAC_ARCHIVE}{year}/{d}/Schedule_{d}.xml"
+        print(f"nz: {year}/ gav {r.status_code}, {len(r.text)} tegn: {r.text[:300]!r}", file=sys.stderr)
     raise SystemExit("nz: fandt ingen Pharmac-skemafil.")
 
 
