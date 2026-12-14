@@ -48,7 +48,7 @@ jobs:
                     "ie": ["Tyvense", "Yasmin", "Leonore", "Concerta", "Panadol", "Nurofen", "Calpol", "Lipitor", "Atorvastatin", "Eltroxin"],
                     "fr": ["Doliprane", "Dafalgan", "Efferalgan", "Ritaline", "Leeloo", "Optilova", "Tahor", "Levothyrox", "Spasfon", "Paracétamol", "Atorvastatine"],
                     "nz": ["Concerta", "Ritalin", "Rubifen", "Lorstat", "Microgynon", "Levlen", "Eltroxin", "Synthroid", "Paracetamol", "Atorvastatin", "Apo-", "Arrow",
-                           "Ava", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"]}
+                           "Ava", "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"]}
           for c, qs in probes.items():
               d = json.load(gzip.open(f"names-{c}.json.gz"))
               names = d["names"]

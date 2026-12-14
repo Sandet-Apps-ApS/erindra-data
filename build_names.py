@@ -650,6 +650,8 @@ def nz_pairs_from_xml(stream):
                                 or name.casefold().startswith(cname.casefold())
                                 or _is_house_generic(name, generic)):
                     continue
+                if "gynon" in name.casefold() or "oralcon" in name.casefold():
+                    print(f"nz: giver {name!r} {generic!r}", file=sys.stderr)
                 yield name, generic
 
 
