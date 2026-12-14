@@ -623,7 +623,6 @@ def nz_pairs_from_xml(stream):
         if _local(section.tag) != "Section":
             continue  # Front, Delisted
         sname = next((c.text or "" for c in section if _local(c.tag) == "Name"), "")
-        print(f"nz: afsnit {section.get('ID')} {sname}", file=sys.stderr)
         if "special food" in sname.casefold():
             continue  # enteral feeds and formulas, not medicines anyone sets a reminder for by name
         for chem in section.iter():
@@ -635,10 +634,6 @@ def nz_pairs_from_xml(stream):
             if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
                 seen_generic.add(generic.casefold())
                 yield generic, None
-            if re.search(r"oestradiol|estradiol|norethisterone|desogestrel", cname, re.IGNORECASE):
-                bl = [next((c.text or "" for c in br if _local(c.tag) == "Name"), "")
-                      for br in chem.iter() if _local(br.tag) == "Brand"]
-                print(f"nz: hormon {cname!r}: {bl}", file=sys.stderr)
             for brand in chem.iter():
                 if _local(brand.tag) != "Brand":
                     continue
@@ -650,8 +645,6 @@ def nz_pairs_from_xml(stream):
                                 or name.casefold().startswith(cname.casefold())
                                 or _is_house_generic(name, generic)):
                     continue
-                if "gynon" in name.casefold() or "oralcon" in name.casefold():
-                    print(f"nz: giver {ascii(name)} {generic!r}", file=sys.stderr)
                 yield name, generic
 
 
