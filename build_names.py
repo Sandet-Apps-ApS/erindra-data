@@ -67,6 +67,9 @@ SOURCES = {
     "es": "Fuente de la información: Agencia Española de Medicamentos y Productos Sanitarios www.aemps.gob.es",
 }
 
+# Sources whose terms ask for the update date next to the attribution (BDPM, AEMPS aviso legal).
+SOURCE_DATE = {"fr", "es"}
+
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
             "fest/festfiler/fest251.zip")
 RXTERMS_BASE = "https://data.lhncbc.nlm.nih.gov/public/rxterms/release/"
@@ -123,8 +126,11 @@ def finalize(pairs, country: str) -> dict:
     if len(names) < MIN_NAMES[country]:
         raise SystemExit(f"{country}: kun {len(names)} navne (< {MIN_NAMES[country]}). "
                          "Har kilden ændret format? Udgiver ikke.")
-    return {"country": country, "version": date.today().isoformat(),
-            "source": SOURCES[country], "names": names}
+    result = {"country": country, "version": date.today().isoformat(),
+              "source": SOURCES[country], "names": names}
+    if country in SOURCE_DATE:
+        result["source_date"] = True  # the licence asks for the date next to the source
+    return result
 
 
 # --- Danmark -----------------------------------------------------------------------------------
