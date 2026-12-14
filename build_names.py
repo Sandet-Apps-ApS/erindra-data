@@ -12,6 +12,7 @@ Usage:
   python build_names.py --country us --out names-us.json.gz
   TRUD_API_KEY=... python build_names.py --country gb --out names-gb.json.gz
   python build_names.py --country ca --out names-ca.json.gz
+  python build_names.py --country ie --out names-ie.json.gz
 
 Sources:
   dk  Lægemiddelstyrelsen / Medicinpriser, via this repo's own medicinpriser.json.gz.
@@ -25,6 +26,8 @@ Sources:
       Licence v3.0; the app names the source and the licence.
   ca  Health Canada, Drug Product Database (DPD), marketed products extract (allfiles.zip). Open
       Government Licence – Canada; the app names the source and the licence.
+  ie  Health Products Regulatory Authority (HPRA), list of authorised human medicines
+      (latestHumanlist.xml, updated daily). CC BY 4.0 (data.gov.ie); the app names the source.
 
 Wire format (what the app decodes):
   {"country": "no", "version": "2026-12-01", "source": "...", "names": [["Ritalin", "metylfenidat"], ["Paracet", null], ...]}
@@ -44,7 +47,7 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -52,6 +55,7 @@ SOURCES = {
     "us": "U.S. National Library of Medicine (NLM), RxTerms",
     "gb": "NHS Business Services Authority, dm+d, Open Government Licence v3.0",
     "ca": "Health Canada, Drug Product Database, Open Government Licence - Canada",
+    "ie": "Health Products Regulatory Authority (HPRA), CC BY 4.0",
 }
 
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
@@ -59,6 +63,7 @@ FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-le
 RXTERMS_BASE = "https://data.lhncbc.nlm.nih.gov/public/rxterms/release/"
 DPD_MARKETED_URL = ("https://www.canada.ca/content/dam/hc-sc/documents/services/"
                     "drug-product-database/allfiles.zip")
+HPRA_HUMAN_URL = "https://assets.hpra.ie/products/xml/latestHumanlist.xml"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
 # Manufacturer in quotes: Methylphenidat "Sandoz" -> Methylphenidat.
@@ -423,6 +428,87 @@ def ca_pairs(zip_bytes: bytes):
         yield from ca_pairs_from_texts(read("drug.txt"), read("status.txt"), read("ingred.txt"))
 
 
+# --- Irland (HPRA) ------------------------------------------------------------------------------
+
+# Product names carry strength and form: "Abacavir/Lamivudine Viatris 600 mg/300 mg film-coated
+# tablets", "A.Vogel Uva-ursi & Echinacea Cystitis oral drops". Cut at the first dose-form word.
+IE_FORM = re.compile(
+    r"\s+(film[- ]coated|gastro[- ]resistant|prolonged[- ]release|modified[- ]release|"
+    r"orodispersible|effervescent|chewable|dispersible|soluble|hard|soft|"
+    r"tablets?|capsules?|caplets?|oral|cream|ointment|gel|solution|suspension|syrup|emulsion|"
+    r"powder|granules|concentrate|injection|infusion|eye|ear|nasal|cutaneous|transdermal|"
+    r"inhalation|inhaler|pressurised|vaginal|rectal|suppositor(y|ies)|pessar(y|ies)|patch(es)?|"
+    r"lozenges?|pastilles?|spray|drops|medicated|lotion|shampoo|mouthwash|kit|"
+    r"for|in|pre-filled|prefilled)\b.*$",
+    re.IGNORECASE)
+
+
+IE_SALT = {"hydrochloride", "hydrobromide", "sodium", "potassium", "calcium", "magnesium",
+           "sulfate", "sulphate", "maleate", "mesilate", "mesylate", "dimesylate", "besilate",
+           "besylate", "tartrate", "citrate", "phosphate", "fumarate", "succinate", "acetate",
+           "bromide", "propionate", "dipropionate", "valerate", "furoate", "hyclate", "trihydrate",
+           "dihydrate", "monohydrate", "hemihydrate", "sesquihydrate", "anhydrous", "hcl", "as"}
+
+
+def ie_generic(substance: str) -> str:
+    """"Atorvastatin calcium trihydrate" -> "Atorvastatin"; "Sodium chloride" stays."""
+    words = PAREN_ANY.sub("", substance).split()
+    while len(words) > 1 and words[-1].casefold() in IE_SALT:
+        words.pop()
+    while len(words) > 1 and words[0].casefold() in {"anhydrous", "hydrated"}:
+        words.pop(0)
+    g = " ".join(words)
+    return g[:1].upper() + g[1:]
+
+
+def ie_clean(name: str) -> str:
+    name = GB_STRENGTH.sub("", (name or "").strip()).strip(" ,;-")
+    cut = IE_FORM.sub("", name).strip(" ,;-")
+    if len(cut) >= 2:
+        name = cut
+    if not name[:1].isalpha():
+        return ""
+    return ca_title(name)  # "ABASAGLAR" -> "Abasaglar"; mixed case left alone
+
+
+def ie_pairs_from_xml(stream):
+    """HPRA's authorised human medicines. Kept: MarketInfo "Marketed" or "Unknown" (centrally
+    authorised EU products are mostly "Unknown"); "Not marketed" is left out. A generic named after
+    its substance plus a company ("Atorvastatin Teva") collapses to the substance."""
+    seen_generic = set()
+    for _, elem in iterparse(stream, events=("end",)):
+        if _local(elem.tag) != "Product":
+            continue
+        fields = {}
+        subs = []
+        for c in elem.iter():
+            t = _local(c.tag)
+            if t == "ActiveSubstance" and (c.text or "").strip():
+                subs.append(c.text.strip())
+            elif t in ("ProductName", "MarketInfo", "RegistrationStatus") and t not in fields:
+                fields[t] = (c.text or "").strip()
+        elem.clear()
+        if fields.get("MarketInfo", "").casefold() == "not marketed":
+            continue
+        if fields.get("RegistrationStatus") and fields["RegistrationStatus"] not in ("AU", "TP"):
+            continue  # AU authorised, TP transfer pending; anything else (WI withdrawn ...) out
+        substance = subs[0] if len(set(s.casefold() for s in subs)) == 1 else None
+        generic = ie_generic(substance) if substance else None
+        if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
+            seen_generic.add(generic.casefold())
+            yield generic, None
+        name = ie_clean(fields.get("ProductName", ""))
+        if len(name) < 2:
+            continue
+        if generic and name.casefold().startswith(generic.casefold()):
+            continue  # "Atorvastatin Teva" — the substance stands on its own
+        yield name, generic
+
+
+def ie_pairs(xml_bytes: bytes):
+    yield from ie_pairs_from_xml(io.BytesIO(xml_bytes))
+
+
 def download(session, url: str) -> bytes:
     r = session.get(url, headers=UA, timeout=600)
     r.raise_for_status()
@@ -431,10 +517,10 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
-    ap.add_argument("--source-file", help="no/us/gb/ca: a local zip instead of downloading")
+    ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie: a local XML, instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
@@ -451,8 +537,8 @@ def main():
             if args.country == "gb":
                 url = latest_dmd_url(s)
                 print("Henter dm+d fra TRUD", file=sys.stderr)  # the URL may carry the key
-            elif args.country == "ca":
-                url = DPD_MARKETED_URL
+            elif args.country in ("ca", "ie"):
+                url = DPD_MARKETED_URL if args.country == "ca" else HPRA_HUMAN_URL
                 print(f"Henter {url}", file=sys.stderr)
             else:
                 url = FEST_URL if args.country == "no" else latest_rxterms_url(s)
@@ -463,7 +549,7 @@ def main():
                 if args.country == "gb":
                     raise SystemExit(f"dm+d-download fejlede ({type(e).__name__}).") from None
                 raise
-        pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs, "ca": ca_pairs}[args.country](blob)
+        pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs, "ca": ca_pairs, "ie": ie_pairs}[args.country](blob)
 
     result = finalize(pairs, args.country)
     raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

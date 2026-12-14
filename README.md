@@ -21,5 +21,7 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
   (gratis konto på isd.digital.nhs.uk med abonnement på "NHSBSA dm+d"). Uden nøglen springes listen over.
 - `names-ca.json.gz` fra Health Canada, Drug Product Database (markedsførte humane produkter),
   Open Government Licence – Canada.
+- `names-ie.json.gz` fra Health Products Regulatory Authority (HPRA), godkendte humane lægemidler
+  (`latestHumanlist.xml`, opdateres dagligt), CC BY 4.0 via data.gov.ie.
 
 Listerne indeholder kun navn og aktivt stof. Telefonen henter hele filen og søger lokalt.
