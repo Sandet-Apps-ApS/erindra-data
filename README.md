@@ -19,5 +19,7 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
 - `names-gb.json.gz` fra NHS Dictionary of Medicines and Devices (dm+d), NHS Business Services Authority,
   Open Government Licence v3.0. Hentes fra NHS Englands TRUD og kræver repo-secret `TRUD_API_KEY`
   (gratis konto på isd.digital.nhs.uk med abonnement på "NHSBSA dm+d"). Uden nøglen springes listen over.
+- `names-ca.json.gz` fra Health Canada, Drug Product Database (markedsførte humane produkter),
+  Open Government Licence – Canada.
 
 Listerne indeholder kun navn og aktivt stof. Telefonen henter hele filen og søger lokalt.

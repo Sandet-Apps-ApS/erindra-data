@@ -11,6 +11,7 @@ Usage:
   python build_names.py --country no --out names-no.json.gz
   python build_names.py --country us --out names-us.json.gz
   TRUD_API_KEY=... python build_names.py --country gb --out names-gb.json.gz
+  python build_names.py --country ca --out names-ca.json.gz
 
 Sources:
   dk  Lægemiddelstyrelsen / Medicinpriser, via this repo's own medicinpriser.json.gz.
@@ -22,6 +23,8 @@ Sources:
   gb  NHS Dictionary of Medicines and Devices (dm+d), NHS Business Services Authority, fetched
       from NHS England's TRUD (item 24, free account + API key in TRUD_API_KEY). Open Government
       Licence v3.0; the app names the source and the licence.
+  ca  Health Canada, Drug Product Database (DPD), marketed products extract (allfiles.zip). Open
+      Government Licence – Canada; the app names the source and the licence.
 
 Wire format (what the app decodes):
   {"country": "no", "version": "2026-12-01", "source": "...", "names": [["Ritalin", "metylfenidat"], ["Paracet", null], ...]}
@@ -41,18 +44,21 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
     "no": "Direktoratet for medisinske produkter (DMP), FEST, NLOD 2.0",
     "us": "U.S. National Library of Medicine (NLM), RxTerms",
     "gb": "NHS Business Services Authority, dm+d, Open Government Licence v3.0",
+    "ca": "Health Canada, Drug Product Database, Open Government Licence - Canada",
 }
 
 FEST_URL = ("https://www.dmp.no/globalassets/documents/om-oss/distribusjon-av-legemiddeldata/"
             "fest/festfiler/fest251.zip")
 RXTERMS_BASE = "https://data.lhncbc.nlm.nih.gov/public/rxterms/release/"
+DPD_MARKETED_URL = ("https://www.canada.ca/content/dam/hc-sc/documents/services/"
+                    "drug-product-database/allfiles.zip")
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
 # Manufacturer in quotes: Methylphenidat "Sandoz" -> Methylphenidat.
@@ -319,6 +325,98 @@ def latest_dmd_url(session) -> str:
     return releases[0]["archiveFileUrl"]
 
 
+# --- Canada (Health Canada DPD) ----------------------------------------------------------------
+
+# DPD extract layout (Health Canada "Read Me File - DPD Data Extract"): quoted CSV, no header.
+DPD_DRUG_COLS = ["DRUG_CODE", "PRODUCT_CATEGORIZATION", "CLASS", "DRUG_IDENTIFICATION_NUMBER",
+                 "BRAND_NAME", "DESCRIPTOR", "PEDIATRIC_FLAG", "ACCESSION_NUMBER", "NUMBER_OF_AIS",
+                 "LAST_UPDATE_DATE", "AI_GROUP_NO", "CLASS_F", "BRAND_NAME_F", "DESCRIPTOR_F"]
+DPD_STATUS_COLS = ["DRUG_CODE", "CURRENT_STATUS_FLAG", "STATUS", "HISTORY_DATE", "STATUS_F",
+                   "LOT_NUMBER", "EXPIRATION_DATE"]
+DPD_INGRED_COLS = ["DRUG_CODE", "ACTIVE_INGREDIENT_CODE", "INGREDIENT"]
+# Short all-consonant tokens and these stay upper case: "Adderall XR", "Hyzaar DS", "Ventolin HFA".
+CA_KEEP_UPPER = {"HFA", "ODT", "HCT", "HCTZ", "EC", "ER", "XR", "XL", "SR", "CR", "LA", "DS", "PM",
+                 "AM", "MR", "IR", "CD", "LP", "ES", "XC", "OD", "II", "III", "IV", "HP", "MAX"}
+PAREN_ANY = re.compile(r"\s*\([^)]*\)")
+
+
+def _dpd_rows(text: str, cols: list[str]):
+    for row in csv.reader(io.StringIO(text)):
+        if not row:
+            continue
+        yield {c: (row[i].strip() if i < len(row) else "") for i, c in enumerate(cols)}
+
+
+def ca_title(name: str) -> str:
+    """DPD names are upper case: "APO-ATORVASTATIN" -> "Apo-Atorvastatin", "ADDERALL XR" ->
+    "Adderall XR". Mixed-case names are left alone."""
+    if not name.isupper():
+        return name
+
+    def word(w: str) -> str:
+        if w in CA_KEEP_UPPER or (len(w) <= 3 and w.isalpha() and not re.search(r"[AEIOUY]", w)):
+            return w
+        return w[:1] + w[1:].lower()
+
+    return re.sub(r"[A-ZÀ-Ý][A-ZÀ-Ý']*", lambda m: word(m.group(0)), name)
+
+
+def _ca_clean(name: str) -> str:
+    name = PAREN_ANY.sub("", name or "")
+    name = GB_STRENGTH.sub("", name).strip(" ,;-")
+    name = re.sub(r"\s+(NO|N[O°]\.?)$", "", name, flags=re.IGNORECASE)  # "... NO 3" -> "..."
+    return ca_title(name.strip(" ,;-"))
+
+
+def _is_house_generic(name: str, substance: str | None) -> bool:
+    """"Apo-Atorvastatin", "Sandoz Atorvastatin", "Teva-Atorvastatin": a manufacturer tag in front
+    of the substance. The plain substance is listed on its own, so these only crowd the list."""
+    if not substance:
+        return False
+    n, sub = name.casefold(), substance.casefold()
+    if not n.endswith(sub) or n == sub:
+        return False
+    prefix = n[: -len(sub)].strip(" -")
+    return bool(prefix) and " " not in prefix and len(prefix) <= 8
+
+
+def ca_pairs_from_texts(drug: str, status: str, ingred: str):
+    """Human products whose current status is MARKETED: the brand name (EN and, when it differs,
+    FR) with its single active ingredient, plus that ingredient as a name of its own."""
+    marketed = {r["DRUG_CODE"] for r in _dpd_rows(status, DPD_STATUS_COLS)
+                if r["CURRENT_STATUS_FLAG"].upper() == "Y" and r["STATUS"].upper() == "MARKETED"}
+    ingredients: dict[str, list[str]] = {}
+    for r in _dpd_rows(ingred, DPD_INGRED_COLS):
+        ing = PAREN_ANY.sub("", r["INGREDIENT"]).strip()
+        if ing:
+            ingredients.setdefault(r["DRUG_CODE"], []).append(ing)
+    seen_generic = set()
+    for r in _dpd_rows(drug, DPD_DRUG_COLS):
+        code = r["DRUG_CODE"]
+        if code not in marketed or r["CLASS"].casefold() != "human":
+            continue
+        ings = sorted(set(ingredients.get(code, [])))
+        substance = ca_title(ings[0]) if len(ings) == 1 else None
+        if substance and substance.casefold() not in seen_generic:
+            seen_generic.add(substance.casefold())
+            yield substance, None
+        for raw in (r["BRAND_NAME"], r["BRAND_NAME_F"]):
+            name = _ca_clean(raw)
+            if len(name) < 2 or _is_house_generic(name, substance):
+                continue
+            yield name, substance
+
+
+def ca_pairs(zip_bytes: bytes):
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        def read(base: str) -> str:
+            hits = [n for n in z.namelist() if n.rsplit("/", 1)[-1].lower() == base]
+            if not hits:
+                raise SystemExit(f"DPD-zip mangler {base}: {z.namelist()}")
+            return z.read(hits[0]).decode("utf-8-sig", errors="replace")
+        yield from ca_pairs_from_texts(read("drug.txt"), read("status.txt"), read("ingred.txt"))
+
+
 def download(session, url: str) -> bytes:
     r = session.get(url, headers=UA, timeout=600)
     r.raise_for_status()
@@ -327,10 +425,10 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
-    ap.add_argument("--source-file", help="no/us/gb: a local zip instead of downloading")
+    ap.add_argument("--source-file", help="no/us/gb/ca: a local zip instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
@@ -347,6 +445,9 @@ def main():
             if args.country == "gb":
                 url = latest_dmd_url(s)
                 print("Henter dm+d fra TRUD", file=sys.stderr)  # the URL may carry the key
+            elif args.country == "ca":
+                url = DPD_MARKETED_URL
+                print(f"Henter {url}", file=sys.stderr)
             else:
                 url = FEST_URL if args.country == "no" else latest_rxterms_url(s)
                 print(f"Henter {url}", file=sys.stderr)
@@ -356,7 +457,7 @@ def main():
                 if args.country == "gb":
                     raise SystemExit(f"dm+d-download fejlede ({type(e).__name__}).") from None
                 raise
-        pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs}[args.country](blob)
+        pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs, "ca": ca_pairs}[args.country](blob)
 
     result = finalize(pairs, args.country)
     raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

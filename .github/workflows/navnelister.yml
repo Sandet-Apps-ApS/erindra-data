@@ -1,7 +1,7 @@
 name: Navnelister (navneforslag)
 
 # Bygger de små navnelister, som Erindra-appen foreslår medicinnavne fra, mens man taster
-# ("Hvad hedder den?"). Én fil pr. land: names-dk/no/us/gb.json.gz. Telefonen henter hele filen for sit
+# ("Hvad hedder den?"). Én fil pr. land: names-dk/no/us/gb/ca.json.gz. Telefonen henter hele filen for sit
 # land og søger lokalt, så intet af det, brugeren taster, sendes nogen steder.
 #
 # Filerne lægges på det faste release-tag "navnelister" og markeres IKKE som latest: appens
@@ -41,8 +41,11 @@ jobs:
       - name: USA (RxTerms)
         run: python build_names.py --country us --out names-us.json.gz
 
-      - name: Test af den britiske navneliste
-        run: python -m unittest test_build_names_gb
+      - name: Unit tests (britisk og canadisk liste)
+        run: python -m unittest discover -p "test_build_names_*.py"
+
+      - name: Canada (Health Canada DPD)
+        run: python build_names.py --country ca --out names-ca.json.gz
 
       # Storbritannien kræver en gratis TRUD-konto (NHS England) med abonnement på dm+d og
       # repo-secret TRUD_API_KEY. Uden nøglen springes landet over, og de andre lister udgives som før.
@@ -61,3 +64,4 @@ jobs:
             names-no.json.gz
             names-us.json.gz
             names-gb.json.gz
+            names-ca.json.gz
