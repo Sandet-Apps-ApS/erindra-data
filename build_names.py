@@ -854,10 +854,18 @@ def latest_pharmac_url(session) -> str:
     raise SystemExit("nz: fandt ingen Pharmac-skemafil.")
 
 
-def download(session, url: str) -> bytes:
-    r = session.get(url, headers=UA, timeout=600)
-    r.raise_for_status()
-    return r.content
+def download(session, url: str, tries: int = 3) -> bytes:
+    """GET with a short connect timeout and a few retries (government servers time out now and then)."""
+    import time
+    for attempt in range(1, tries + 1):
+        try:
+            r = session.get(url, headers=UA, timeout=(30, 600))
+            r.raise_for_status()
+            return r.content
+        except Exception:  # noqa: BLE001 — retried, then re-raised
+            if attempt == tries:
+                raise
+            time.sleep(30 * attempt)
 
 
 def main():

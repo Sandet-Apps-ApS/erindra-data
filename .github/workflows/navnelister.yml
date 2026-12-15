@@ -36,44 +36,56 @@ jobs:
         run: python build_names.py --country dk --medicinpriser medicinpriser.json.gz --out names-dk.json.gz
 
       - name: Norge (FEST)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country no --out names-no.json.gz
 
       - name: USA (RxTerms)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country us --out names-us.json.gz
 
       - name: Unit tests (alle lister med egen bygger)
         run: python -m unittest discover -p "test_build_names_*.py"
 
       - name: Canada (Health Canada DPD)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country ca --out names-ca.json.gz
 
       - name: Irland (HPRA)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country ie --out names-ie.json.gz
 
       - name: Frankrig (BDPM)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country fr --out names-fr.json.gz
 
       - name: New Zealand (Pharmac)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country nz --out names-nz.json.gz
 
       - name: Italien (AIFA)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country it --out names-it.json.gz
 
       - name: Spanien (AEMPS)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country es --out names-es.json.gz
 
       - name: Australien (PBS)
+        continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country au --out names-au.json.gz
 
       # Storbritannien kræver en gratis TRUD-konto (NHS England) med abonnement på dm+d og
       # repo-secret TRUD_API_KEY. Uden nøglen springes landet over, og de andre lister udgives som før.
       - name: Storbritannien (dm+d)
+        continue-on-error: true  # one source being down must not stop the other lists
         if: env.TRUD_API_KEY != ''
         run: python build_names.py --country gb --out names-gb.json.gz
 
+      # Lists that failed this run are simply not uploaded; the previous file stays on the release.
       - name: Udgiv på tagget navnelister
         uses: softprops/action-gh-release@v3
         with:
+          fail_on_unmatched_files: false
           tag_name: navnelister
           name: Navnelister til navneforslag
           make_latest: "false"
@@ -89,3 +101,12 @@ jobs:
             names-it.json.gz
             names-es.json.gz
             names-au.json.gz
+
+      # Published what we could; now make the run red if a list is missing, so a failing source is noticed.
+      - name: Tjek at alle lister blev bygget
+        run: |
+          missing=""
+          for c in dk no us gb ca ie fr nz it es au; do
+            [ -f "names-$c.json.gz" ] || missing="$missing $c"
+          done
+          if [ -n "$missing" ]; then echo "::error::Ikke bygget denne gang:$missing (forrige fil er stadig udgivet)"; exit 1; fi
