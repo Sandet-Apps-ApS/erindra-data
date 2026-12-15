@@ -25,6 +25,15 @@ jobs:
       - name: Installer afhængigheder
         run: pip install -r requirements.txt
 
+      - name: Midlertidig undersøgelse af PBS (fjernes)
+        run: |
+          set +e
+          mkdir -p /tmp/probe && cd /tmp/probe
+          curl -fsSL -A "Mozilla/5.0 erindra-data" -o dl.html https://www.pbs.gov.au/browse/downloads; echo "dl: $?"
+          grep -oi 'href="[^"]*\(csv\|zip\)[^"]*"' dl.html | sort -u | head -40
+          curl -sS -A "Mozilla/5.0 erindra-data" -o pub.html "https://www.pbs.gov.au/info/publication/schedule"; echo "pub: $?"; grep -oi 'href="[^"]*api[^"]*\.zip"' pub.html | head
+          curl -sS -A "Mozilla/5.0 erindra-data" -D - -o api.json "https://data-api.health.gov.au/pbs/api/v3/schedules?limit=3" | head -20; head -c 1500 api.json; echo
+
       - name: Unit tests
         run: python -m unittest discover -p "test_build_names_*.py" -v
 
