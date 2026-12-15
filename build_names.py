@@ -52,7 +52,7 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000, "es": 2000}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000, "es": 2000, "au": 800}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -64,6 +64,7 @@ SOURCES = {
     "fr": "Base de données publique des médicaments (ANSM, HAS, UNCAM)",
     "nz": "Pharmac, Pharmaceutical Schedule, CC BY 4.0",
     "it": "Agenzia Italiana del Farmaco (AIFA), CC BY 4.0",
+    "au": "PBS.gov.au (Pharmaceutical Benefits Scheme, Australian Government Department of Health, Disability and Ageing)",
     "es": "Fuente de la información: Agencia Española de Medicamentos y Productos Sanitarios www.aemps.gob.es",
 }
 
@@ -79,6 +80,9 @@ HPRA_HUMAN_URL = "https://assets.hpra.ie/products/xml/latestHumanlist.xml"
 BDPM_BASE = "https://base-donnees-publique.medicaments.gouv.fr/download/file/"
 AIFA_CONFEZIONI_URL = "https://drive.aifa.gov.it/farmaci/confezioni_fornitura.csv"
 AEMPS_PRESCRIPCION_URL = "https://listadomedicamentos.aemps.gob.es/prescripcion.zip"
+PBS_API = "https://data-api.health.gov.au/pbs/api/v3"
+# PBS' own key for unregistered public users (shared, one request per 20 s). PBS_API_KEY overrides it.
+PBS_PUBLIC_KEY = "2384af7c667342ceb5a736fe29f1dc6b"
 PHARMAC_ARCHIVE = "https://schedule.pharmac.govt.nz/pub/schedule/archive/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
@@ -739,6 +743,48 @@ def es_pairs(zip_bytes: bytes):
         yield from es_pairs_from_files(presc, io.BytesIO(pa_bytes))
 
 
+# --- Australien (PBS) ---------------------------------------------------------------------------
+# Permission from PBS (HPP Support, 14/12 2026): reuse incl. commercial, credit PBS.gov.au, no
+# implied endorsement. See docs/licenser/. Only PBS-subsidised medicines (no over-the-counter).
+
+def au_pairs_from_csv(text: str):
+    """PBS items for one schedule: drug_name (substance) and brand_name. A brand that is the
+    substance plus a company ("APO-Atorvastatin", "Atorvastatin Sandoz") collapses to it."""
+    seen_generic = set()
+    seen = set()
+    for r in csv.DictReader(io.StringIO(text)):
+        drug = (r.get("drug_name") or "").strip()
+        brand = (r.get("brand_name") or "").strip()
+        single = drug and not re.search(r"\b(with|and)\b|,|\+|&", drug, re.IGNORECASE)
+        generic = nz_generic(drug) if single else None
+        if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
+            seen_generic.add(generic.casefold())
+            yield generic, None
+        name = _ca_clean(brand)
+        if len(name) < 2 or (name, generic) in seen:
+            continue
+        seen.add((name, generic))
+        if generic and (_fold_ascii(name).startswith(_fold_ascii(generic))
+                        or _is_house_generic(name, generic)):
+            continue
+        yield name, generic
+
+
+def au_items_csv(session) -> str:
+    import os
+    import time
+    headers = {**UA, "Subscription-Key": os.environ.get("PBS_API_KEY") or PBS_PUBLIC_KEY}
+    r = session.get(f"{PBS_API}/schedules?limit=1", headers=headers, timeout=60)
+    r.raise_for_status()
+    code = r.json()["data"][0]["schedule_code"]
+    print(f"PBS-skema {code}", file=sys.stderr)
+    time.sleep(21)  # the public API allows one request per 20 seconds
+    r = session.get(f"{PBS_API}/items?schedule_code={code}&limit=100000",
+                    headers={**headers, "Accept": "text/csv"}, timeout=300)
+    r.raise_for_status()
+    return r.content.decode("utf-8-sig")
+
+
 # --- New Zealand (Pharmac Pharmaceutical Schedule) ----------------------------------------------
 
 NZ_RELEASE = re.compile(r"\s+(extended|modified|sustained|controlled|prolonged|delayed)[- ]release\b.*$",
@@ -816,14 +862,19 @@ def download(session, url: str) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
     ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie/nz: a local XML, instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
-    if args.country == "it":
+    if args.country == "au":
+        import requests
+        text = (open(args.source_file, encoding="utf-8-sig").read() if args.source_file
+                else au_items_csv(requests.Session()))
+        pairs = au_pairs_from_csv(text)
+    elif args.country == "it":
         import requests
         if args.source_file:
             blob = open(args.source_file, "rb").read()

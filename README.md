@@ -33,5 +33,8 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
 - `names-es.json.gz` fra AEMPS' Nomenclátor de prescripción (`prescripcion.zip`), kun godkendte og
   markedsførte. Aviso legal kræver ordret "Fuente de la información: Agencia Española de Medicamentos y
   Productos Sanitarios www.aemps.gob.es" og datoen for hentningen (appen viser listens dato).
+- `names-au.json.gz` fra PBS' API (`/items` for nyeste skema; PBS' offentlige nøgle, eller repo-secret
+  `PBS_API_KEY`). Skriftlig tilladelse fra PBS 14/12 2026 (se `docs/licenser/`): også kommercielt,
+  PBS.gov.au som kilde, ingen antydning af anbefaling. Kun tilskudsmedicin; nyt skema den 1. i måneden.
 
 Listerne indeholder kun navn og aktivt stof. Telefonen henter hele filen og søger lokalt.
