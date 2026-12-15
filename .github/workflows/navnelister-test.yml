@@ -40,6 +40,15 @@ jobs:
       - name: Byg New Zealand (Pharmac) for real
         run: python build_names.py --country nz --out names-nz.json.gz
 
+      - name: Byg Italien (AIFA) for real
+        run: python build_names.py --country it --out names-it.json.gz
+
+      - name: Byg Spanien (AEMPS) for real
+        run: python build_names.py --country es --out names-es.json.gz
+
+      - name: Byg Australien (PBS) for real
+        run: python build_names.py --country au --out names-au.json.gz
+
       - name: Stikprøver
         run: |
           python - <<'PY'
@@ -48,7 +57,10 @@ jobs:
                     "ie": ["Tyvense", "Yasmin", "Leonore", "Concerta", "Panadol", "Nurofen", "Calpol", "Lipitor", "Atorvastatin", "Eltroxin"],
                     "fr": ["Doliprane", "Dafalgan", "Efferalgan", "Ritaline", "Leeloo", "Optilova", "Tahor", "Levothyrox", "Spasfon", "Paracétamol", "Atorvastatine"],
                     "nz": ["Concerta", "Ritalin", "Rubifen", "Lorstat", "Eltroxin", "Synthroid", "Paracetamol", "Atorvastatin", "Apo-", "Arrow",
-                           "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"]}
+                           "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"],
+                    "it": ["Tachipirina", "Moment", "Brufen", "Ritalin", "Medikinet", "Elvanse", "Yasmin", "Loette", "Eutirox", "Torvast", "Paracetamolo", "Atorvastatina"],
+                    "es": ["Gelocatil", "Dalsy", "Espidifen", "Concerta", "Elvanse", "Medikinet", "Yasmin", "Eutirox", "Cardyl", "Paracetamol", "Ibuprofeno", "Atorvastatina"],
+                    "au": ["Vyvanse", "Ritalin", "Concerta", "Levlen", "Microgynon", "Yaz", "Lipitor", "Eltroxin", "Ventolin", "Atorvastatin", "Paracetamol", "APO-"]}
           for c, qs in probes.items():
               d = json.load(gzip.open(f"names-{c}.json.gz"))
               names = d["names"]
