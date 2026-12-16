@@ -933,6 +933,20 @@ def cz_generic(name: str) -> str:
     return g[:1].upper() + g[1:]
 
 
+def cz_title(name: str) -> str:
+    """"PARALEN GRIP CHŘIPKA A BOLEST" -> "Paralen Grip Chřipka A Bolest" (diacritics too)."""
+    if not name.isupper():
+        return name
+
+    def word(m):
+        w = m.group(0)
+        if w in CA_KEEP_UPPER or (len(w) <= 3 and not re.search(r"[AEIOUYÁÉĚÍÓÚŮÝ]", w)):
+            return w
+        return w[:1] + w[1:].lower()
+
+    return re.sub(r"[^\W\d_]+", word, name)
+
+
 def cz_pairs_from_zip(zip_bytes: bytes):
     """Registered (REG "R") products with at least one pack supplied lately (DODAVKY "1"). The
     substance is the Czech name of the single active substance; combinations get none."""
@@ -944,7 +958,18 @@ def cz_pairs_from_zip(zip_bytes: bytes):
             raise SystemExit(f"cz: {suffix} mangler i DLP-filen")
         return csv.DictReader(io.StringIO(z.read(member).decode("cp1250", errors="replace")), delimiter=";")
 
-    latky = {r["KOD_LATKY"]: r.get("NAZEV") or r.get("NAZEV_INN") or "" for r in rows("dlp_lecivelatky.csv")}
+    latky = {}
+    homeopathic = set()
+    for r in rows("dlp_lecivelatky.csv"):
+        cz, en = (r.get("NAZEV") or "").strip(), (r.get("NAZEV_EN") or "").strip()
+        if "homeopath" in (cz + en + (r.get("NAZEV_INN") or "")).casefold():
+            homeopathic.add(r["KOD_LATKY"])
+        # One-word Czech names read best ("PARACETAMOL", "METHYLFENIDÁT-HYDROCHLORID"); salts in
+        # Czech are genitive phrases ("sodná sůl levothyroxinu"), so use the English INN for those.
+        if cz and len(cz.split()) == 1:
+            latky[r["KOD_LATKY"]] = cz_generic(cz)
+        elif en:
+            latky[r["KOD_LATKY"]] = ie_generic(en.lower())
     active: dict[str, set] = {}
     for r in rows("dlp_slozeni.csv"):
         if r.get("S") == "L":
@@ -954,12 +979,13 @@ def cz_pairs_from_zip(zip_bytes: bytes):
     for r in rows("dlp_lecivepripravky.csv"):
         if r.get("REG") != "R" or r.get("DODAVKY") != "1":
             continue
-        name = ie_clean(ca_title(re.sub(r"\s+", " ", r.get("NAZEV") or "").strip()))
-        if len(name) < 2:
-            continue
         subs = active.get(r["KOD_SUKL"], set())
-        generic = cz_generic(latky.get(next(iter(subs)), "")) if len(subs) == 1 else None
-        generic = generic or None
+        if subs & homeopathic:
+            continue
+        name = cz_title(re.sub(r"\s+", " ", r.get("NAZEV") or "").strip())
+        if len(name) < 2 or not name[:1].isalpha():
+            continue
+        generic = (latky.get(next(iter(subs))) or None) if len(subs) == 1 else None
         if (name, generic) in seen:
             continue
         seen.add((name, generic))
