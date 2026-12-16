@@ -52,7 +52,8 @@ from xml.etree.ElementTree import iterparse
 
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
-MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000, "es": 2000, "au": 800}  # a list smaller than this means the source changed
+MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000, "es": 2000, "au": 800,
+             "pl": 2000, "ch": 2000, "sg": 1000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -65,6 +66,9 @@ SOURCES = {
     "nz": "Pharmac, Pharmaceutical Schedule, CC BY 4.0",
     "it": "Agenzia Italiana del Farmaco (AIFA), CC BY 4.0",
     "au": "PBS.gov.au (Pharmaceutical Benefits Scheme, Australian Government Department of Health, Disability and Ageing)",
+    "pl": "Rejestr Produktów Leczniczych, Centrum e-Zdrowia (dane.gov.pl), CC BY 4.0",
+    "ch": "Swissmedic, Schweizerisches Heilmittelinstitut (opendata.swiss)",
+    "sg": "Health Sciences Authority (HSA), data.gov.sg, Singapore Open Data Licence",
     "es": "Fuente de la información: Agencia Española de Medicamentos y Productos Sanitarios www.aemps.gob.es",
 }
 
@@ -83,6 +87,9 @@ AEMPS_PRESCRIPCION_URL = "https://listadomedicamentos.aemps.gob.es/prescripcion.
 PBS_API = "https://data-api.health.gov.au/pbs/api/v3"
 # PBS' own key for unregistered public users (shared, one request per 20 s). PBS_API_KEY overrides it.
 PBS_PUBLIC_KEY = "2384af7c667342ceb5a736fe29f1dc6b"
+PL_RPL_CSV = "https://api.dane.gov.pl/resources/65520,wykaz-produktow-leczniczych-plik-w-formacie-csv/file"
+SWISSMEDIC_OGD = "https://ogd.swissmedic.cloud/ogd-arzneimittel/Daten/OGD.zip"
+SG_DATASET = "https://api-open.data.gov.sg/v1/public/api/datasets/d_767279312753558cbf19d48344577084/poll-download"
 PHARMAC_ARCHIVE = "https://schedule.pharmac.govt.nz/pub/schedule/archive/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
 
@@ -785,6 +792,166 @@ def au_items_csv(session) -> str:
     return r.content.decode("utf-8-sig")
 
 
+# --- Polen (Rejestr Produktów Leczniczych) ------------------------------------------------------
+
+PL_SALT = {"hydrochloridum", "hydrobromidum", "natricum", "kalicum", "calcicum", "magnesicum",
+           "sulfas", "maleas", "mesilas", "dimesylas", "besilas", "tartras", "citras", "phosphas",
+           "fumaras", "succinas", "acetas", "bromidum", "propionas", "dipropionas", "valeras",
+           "furoas", "hyclas", "trihydricum", "dihydricum", "monohydricum", "hemihydricum",
+           "anhydricum", "hydrochloridi", "natrii", "kalii", "calcii", "magnesii"}
+PL_STRENGTH = re.compile(r"(\s+(\d[\d,.]*\s*(mg|mcg|µg|g|ml|j\.?m\.?|%|iu)?(/\S+)?|forte|mite))+$",
+                         re.IGNORECASE)
+
+
+def pl_generic(latin: str) -> str:
+    """"Methylphenidati hydrochloridum" -> "Methylphenidatum"; "Atorvastatinum calcicum" ->
+    "Atorvastatinum" (the Latin INN Polish packs print)."""
+    words = PAREN_ANY.sub("", latin).split()
+    while len(words) > 1 and words[-1].casefold() in PL_SALT:
+        words.pop()
+    if len(words) == 1 and words[0].endswith("i") and len(words[0]) > 5:
+        words[0] = words[0][:-1] + "um"  # genitive left behind by a salt word
+    g = " ".join(words)
+    return g[:1].upper() + g[1:]
+
+
+def pl_clean(name: str) -> str:
+    """"Medikinet 10 mg" -> "Medikinet"; "Sortis 20" -> "Sortis"; "Euthyrox N 25" -> "Euthyrox N"."""
+    name = re.sub(r"\s+", " ", name or "").strip(" ,;-")
+    name = PL_STRENGTH.sub("", name).strip(" ,;-")
+    if not name[:1].isalpha():
+        return ""
+    return ca_title(name)
+
+
+def _latin_stem(g: str) -> str:
+    f = _fold_ascii(g)
+    return f[:-2] if f.endswith("um") else f
+
+
+def pl_pairs_from_text(text: str, today: str | None = None):
+    """Human medicinal products whose authorisation is open-ended ("Bezterminowe"), unknown or
+    not yet expired. Parallel imports (IR) are the same brands and collapse by name. A name that
+    is the substance plus a company ("Atorvastatin Teva") collapses to the substance's word."""
+    today = today or date.today().isoformat()
+    rows = csv.reader(io.StringIO(text), delimiter=";")
+    head = next(rows)
+    ix = {c: i for i, c in enumerate(head)}
+    need = ["Nazwa Produktu Leczniczego", "Nazwa powszechnie stosowana", "Rodzaj preparatu", "Ważność pozwolenia"]
+    if any(c not in ix for c in need):
+        raise SystemExit(f"pl: kolonner mangler: {[c for c in need if c not in ix]}")
+    for r in rows:
+        if len(r) < len(head) or r[ix["Rodzaj preparatu"]] != "Ludzki":
+            continue
+        valid = r[ix["Ważność pozwolenia"]].strip()
+        if valid and valid != "Bezterminowe" and valid < today:
+            continue
+        name = pl_clean(r[ix["Nazwa Produktu Leczniczego"]])
+        if len(name) < 2:
+            continue
+        latin = r[ix["Nazwa powszechnie stosowana"]].strip()
+        generic = pl_generic(latin) if latin and "+" not in latin else None
+        if generic:
+            stem = _latin_stem(generic)
+            first = re.split(r"[\s-]", name)[0]
+            if len(stem) >= 5 and _fold_ascii(first).startswith(stem[:len(stem) - 1]):
+                yield first, None  # "Atorvastatin Teva" -> "Atorvastatin"
+                continue
+        yield name, generic
+
+
+# --- Schweiz (Swissmedic OGD) --------------------------------------------------------------------
+
+CH_STRENGTH = re.compile(r"\s+\d[\d'.,]*\s*(mg|µg|mcg|g|ml|i\.?e\.?|ie|%)(/\S+)?\b.*$", re.IGNORECASE)
+
+
+def ch_clean(name: str) -> str:
+    """"Concerta, Retardtabletten" -> "Concerta"; "Paracetamol-Mepha 500 mg, Filmtabletten" ->
+    "Paracetamol-Mepha"; "Microgynon 30, Dragées" -> "Microgynon 30"."""
+    name = (name or "").split(",")[0]
+    name = CH_STRENGTH.sub("", re.sub(r"\s+", " ", name)).strip(" ,;-")
+    return name if name[:1].isalpha() else ""
+
+
+def ch_pairs_from_zip(zip_bytes: bytes):
+    """Authorised (status Z) human medicines (HAM) from Swissmedic's open data. The substance is
+    the ATC level-5 description (English INN), left out for combinations."""
+    z = zipfile.ZipFile(io.BytesIO(zip_bytes))
+
+    def records(member, tag):
+        for _, el in ElementTree.iterparse(io.BytesIO(z.read(member))):
+            if _local(el.tag) == tag:
+                yield {_local(c.tag): (c.text or "").strip() for c in el}
+                el.clear()
+
+    atc = {}
+    for a in records("OGD-ATC-Codes.XML", "ATC"):
+        code, desc = a.get("ATC_CODE", ""), a.get("ATC_INDIKATIONS_BESCHREIBUNG", "")
+        if len(code) == 7 and desc and not re.search(r"combination|\band\b|,", desc, re.IGNORECASE):
+            atc[code] = ie_generic(desc.lower())
+    seen_generic = set()
+    for p in records("OGD-Praeparate.XML", "PRAEPARAT"):
+        if p.get("VERWENDUNG") != "HAM" or p.get("ZULASSUNGSSTATUS") != "Z":
+            continue
+        name = ch_clean(p.get("PRAEPARATENAME", ""))
+        if len(name) < 2:
+            continue
+        generic = atc.get(p.get("ATC_CODE", ""))
+        if generic:
+            stem = _fold_ascii(generic)
+            first = re.split(r"[\s-]", name)[0]
+            ff = _fold_ascii(first)
+            if len(ff) >= 5 and stem.startswith(ff[:len(ff) - 1]) and len(ff) >= len(stem) - 2:
+                if ff not in seen_generic:  # "Methylphenidat Sandoz" -> "Methylphenidat"
+                    seen_generic.add(ff)
+                    yield first, None
+                continue
+        yield name, generic
+
+
+# --- Singapore (HSA, data.gov.sg) ----------------------------------------------------------------
+
+SG_FORM = re.compile(r"\s+(extended|prolonged|modified|sustained|controlled|delayed)[- ]release\b.*$",
+                     re.IGNORECASE)
+SG_EQV = re.compile(r"\s+(eqv\.?|equivalent|equiv\.?)\b.*$", re.IGNORECASE)
+
+
+def sg_generic(ingredient: str) -> str | None:
+    """"Methylphenidate 31.13mg eqv Methylphenidate HCl" -> "Methylphenidate";
+    "ATORVASTATIN CALCIUM 21.70mg EQV ATORVASTATIN" -> "Atorvastatin"; combinations -> None."""
+    if not ingredient or "&&" in ingredient:
+        return None
+    s = SG_EQV.sub("", ingredient)
+    s = GB_STRENGTH.sub("", s).strip(" ,;-")
+    if not s[:1].isalpha():
+        return None
+    return ie_generic(s.lower())
+
+
+def sg_pairs_from_csv(text: str):
+    """HSA's register of therapeutic products. Product names carry form and strength in capitals
+    ("CONCERTA EXTENDED-RELEASE TABLET 36 mg"); these are cut away."""
+    for r in csv.DictReader(io.StringIO(text)):
+        raw = SG_FORM.sub("", (r.get("Productname") or "").strip())
+        name = ie_clean(raw)
+        if len(name) < 2:
+            continue
+        generic = sg_generic(r.get("Activeingredients") or "")
+        if generic and (_fold_ascii(name).startswith(_fold_ascii(generic))
+                        or _is_house_generic(name, generic)):
+            yield generic, None
+            continue
+        yield name, generic
+
+
+def sg_csv(session) -> str:
+    r = session.get(SG_DATASET, headers=UA, timeout=60)
+    r.raise_for_status()
+    url = r.json()["data"]["url"]
+    print("Henter HSA-listen fra data.gov.sg", file=sys.stderr)
+    return download(session, url).decode("utf-8-sig")
+
+
 # --- New Zealand (Pharmac Pharmaceutical Schedule) ----------------------------------------------
 
 NZ_RELEASE = re.compile(r"\s+(extended|modified|sustained|controlled|prolonged|delayed)[- ]release\b.*$",
@@ -870,14 +1037,29 @@ def download(session, url: str, tries: int = 3) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au", "pl", "ch", "sg"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
     ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie/nz: a local XML, instead of downloading")
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
-    if args.country == "au":
+    if args.country == "pl":
+        import requests
+        blob = (open(args.source_file, "rb").read() if args.source_file
+                else (print(f"Henter {PL_RPL_CSV}", file=sys.stderr), download(requests.Session(), PL_RPL_CSV))[1])
+        pairs = pl_pairs_from_text(blob.decode("utf-8-sig"))
+    elif args.country == "ch":
+        import requests
+        blob = (open(args.source_file, "rb").read() if args.source_file
+                else (print(f"Henter {SWISSMEDIC_OGD}", file=sys.stderr), download(requests.Session(), SWISSMEDIC_OGD))[1])
+        pairs = ch_pairs_from_zip(blob)
+    elif args.country == "sg":
+        import requests
+        text = (open(args.source_file, encoding="utf-8-sig").read() if args.source_file
+                else sg_csv(requests.Session()))
+        pairs = sg_pairs_from_csv(text)
+    elif args.country == "au":
         import requests
         text = (open(args.source_file, encoding="utf-8-sig").read() if args.source_file
                 else au_items_csv(requests.Session()))

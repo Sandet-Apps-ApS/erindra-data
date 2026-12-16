@@ -28,58 +28,6 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -p "test_build_names_*.py" -v
 
-      - name: Midlertidig undersøgelse (nye lande)
-        continue-on-error: true
-        run: |
-          python - <<'PY'
-          import io, re, zipfile, csv, collections, requests
-          H = {"User-Agent": "Mozilla/5.0 (erindra-data probe)"}
-          def get(u):
-              try:
-                  r = requests.get(u, headers=H, timeout=(30, 300)); print(f"-- {u} -> {r.status_code} {len(r.content)}"); return r
-              except Exception as e: print(f"-- {u} -> FEJL {e}")
-          Q = ["Concerta", "Medikinet", "Ritalin", "Elvanse", "Yasmin", "Euthyrox", "Apap", "Ibuprom", "Paracetamol", "Atorvastatin", "Dafalgan", "Panadol", "Microgynon", "Lipitor", "Sortis", "Methylphen", "Letrox", "Eltroxin"]
-          print("===== PL")
-          r = get("https://api.dane.gov.pl/resources/65520,wykaz-produktow-leczniczych-plik-w-formacie-csv/file")
-          rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig")), delimiter=";"))
-          h = rows[0]; print(h); print(len(rows))
-          for c in ("Rodzaj preparatu", "Ważność pozwolenia", "Typ procedury"):
-              if c in h: print(c, collections.Counter(x[h.index(c)] for x in rows[1:] if len(x) == len(h)).most_common(8))
-          ni = h.index("Nazwa Produktu Leczniczego")
-          for q in Q:
-              hits = [x for x in rows[1:] if len(x) == len(h) and x[ni].lower().startswith(q.lower())][:3]
-              for x in hits: print(q, "|", " | ".join(f"{h[i]}={x[i][:60]!r}" for i in range(len(h)) if i not in (h.index("Opakowanie"),)))
-          print("===== CH")
-          z = zipfile.ZipFile(io.BytesIO(get("https://ogd.swissmedic.cloud/ogd-arzneimittel/Daten/OGD.zip").content))
-          from xml.etree import ElementTree as ET
-          def recs(fn, tag):
-              out = []
-              for ev, el in ET.iterparse(io.BytesIO(z.read(fn))):
-                  if el.tag.split("}")[-1] == tag:
-                      out.append({c.tag.split("}")[-1]: (c.text or "") for c in el}); el.clear()
-              return out
-          pr = recs("OGD-Praeparate.XML", "PRAEPARAT"); print(len(pr)); print(pr[0]); print(pr[1000])
-          for k in ("VERWENDUNG", "ZULASSUNGSSTATUS", "ZULASSUNGSART", "ABGABEKATEGORIE"):
-              if k in pr[0]: print(k, collections.Counter(p[k] for p in pr).most_common(10))
-          for q in Q:
-              for p in [p for p in pr if p["PRAEPARATENAME"].lower().startswith(q.lower())][:3]: print(q, "|", p)
-          sq = recs("OGD-Sequenzen.XML", "SEQUENZ"); print(len(sq)); print(sq[0])
-          print("ZULASSUNGSSTATUS seq", collections.Counter(s.get("ZULASSUNGSSTATUS") for s in sq).most_common(8))
-          print("===== SG")
-          j = get("https://api-open.data.gov.sg/v1/public/api/datasets/d_767279312753558cbf19d48344577084/poll-download").json()
-          t = requests.get(j["data"]["url"], timeout=300).content.decode("utf-8-sig")
-          rows = list(csv.DictReader(io.StringIO(t)))
-          print(collections.Counter(r["Forensicclassification"] for r in rows).most_common())
-          import random; random.seed(1)
-          for r in random.sample(rows, 25): print(r["Productname"], "|", r["Activeingredients"], "|", r["Dosageform"])
-          for q in Q:
-              for r in [r for r in rows if r["Productname"].lower().startswith(q.lower())][:3]: print(q, "|", r["Productname"], "|", r["Activeingredients"])
-          print("===== CZ")
-          for u in ["https://opendata.sukl.gov.cz/?q=katalog/databaze-lecivych-pripravku-dlp", "https://opendata.sukl.gov.cz/katalog-otevrenych-dat"]:
-              r = get(u)
-              if r is not None: print(sorted(set(re.findall(r'href="([^"]+)"', r.text)))[:80])
-          PY
-
       - name: Byg Canada (Health Canada DPD) for real
         run: python build_names.py --country ca --out names-ca.json.gz
 
@@ -101,6 +49,26 @@ jobs:
       - name: Byg Australien (PBS) for real
         run: python build_names.py --country au --out names-au.json.gz
 
+      - name: Byg Polen (Rejestr Produktów Leczniczych) for real
+        run: python build_names.py --country pl --out names-pl.json.gz
+
+      - name: Byg Schweiz (Swissmedic) for real
+        run: python build_names.py --country ch --out names-ch.json.gz
+
+      - name: Byg Singapore (HSA) for real
+        run: python build_names.py --country sg --out names-sg.json.gz
+
+      - name: Midlertidig undersøgelse (Tjekkiet)
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          import re, requests
+          r = requests.get("https://opendata.sukl.gov.cz/katalog-otevrenych-dat/databaze-lecivych-pripravku-dlp", headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
+          print(r.status_code)
+          print([l for l in sorted(set(re.findall(r'href="([^"]+)"', r.text))) if re.search(r"zip|csv|dlp|DLP|soubor", l)][:60])
+          t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text)); i = t.find("Popis"); print(t[i:i+1500])
+          PY
+
       - name: Stikprøver
         run: |
           python - <<'PY'
@@ -112,6 +80,9 @@ jobs:
                            "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"],
                     "it": ["Tachipirina", "Moment", "Brufen", "Ritalin", "Medikinet", "Elvanse", "Yasmin", "Loette", "Eutirox", "Torvast", "Paracetamolo", "Atorvastatina"],
                     "es": ["Gelocatil", "Dalsy", "Espidifen", "Concerta", "Elvanse", "Medikinet", "Yasmin", "Eutirox", "Cardyl", "Paracetamol", "Ibuprofeno", "Atorvastatina"],
+                    "pl": ["Concerta", "Medikinet", "Elvanse", "Apap", "Ibuprom", "Nurofen", "Euthyrox", "Letrox", "Yasmin", "Microgynon", "Sortis", "Atorvastatin", "Paracetamol", "Methylphenid"],
+                    "ch": ["Concerta", "Ritalin", "Medikinet", "Elvanse", "Dafalgan", "Panadol", "Algifor", "Euthyrox", "Eltroxin", "Microgynon", "Yasmin", "Sortis", "Atorvastatin", "Methylphenid", "Paracetamol"],
+                    "sg": ["Concerta", "Ritalin", "Medikinet", "Panadol", "Pamol", "Nurofen", "Euthyrox", "Eltroxin", "Yasmin", "Microgynon", "Lipitor", "Atorvastatin", "Paracetamol", "Methylphenid"],
                     "au": ["Vyvanse", "Ritalin", "Concerta", "Levlen", "Microgynon", "Yaz", "Lipitor", "Eltroxin", "Ventolin", "Atorvastatin", "Paracetamol", "APO-"]}
           for c, qs in probes.items():
               d = json.load(gzip.open(f"names-{c}.json.gz"))
