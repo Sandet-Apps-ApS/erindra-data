@@ -36,5 +36,16 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
 - `names-au.json.gz` fra PBS' API (`/items` for nyeste skema; PBS' offentlige nøgle, eller repo-secret
   `PBS_API_KEY`). Skriftlig tilladelse fra PBS 14/12 2026 (se `docs/licenser/`): også kommercielt,
   PBS.gov.au som kilde, ingen antydning af anbefaling. Kun tilskudsmedicin; nyt skema den 1. i måneden.
+- `names-pl.json.gz` fra Rejestr Produktów Leczniczych (Centrum e-Zdrowia) via dane.gov.pl (CSV,
+  dagligt), CC BY 4.0. Kun humane lægemidler med gyldig tilladelse. Aktivt stof er det latinske INN,
+  som polske pakninger viser.
+- `names-ch.json.gz` fra Swissmedics åbne data (`OGD.zip` via opendata.swiss), vilkår "Open use".
+  Kun humane lægemidler med status Z (godkendt). Stof = ATC-navnet (engelsk INN).
+- `names-sg.json.gz` fra HSA's "Listing of Registered Therapeutic Products" via data.gov.sg,
+  Singapore Open Data Licence (også kommercielt, kilde skal nævnes).
+- `names-cz.json.gz` fra SÚKL's lægemiddeldatabase DLP (opendata.sukl.gov.cz). SÚKL's vilkår:
+  også kommercielt, SÚKL skal nævnes som kilde, betydningen må ikke ændres, og videregives data,
+  skal vilkårene (link) med. Kildeteksten i filen indeholder derfor linket. Kun registrerede
+  lægemidler, der er leveret for nylig (DODAVKY 1), uden homøopatika.
 
 Listerne indeholder kun navn og aktivt stof. Telefonen henter hele filen og søger lokalt.
