@@ -49,6 +49,18 @@ jobs:
       - name: Byg Australien (PBS) for real
         run: python build_names.py --country au --out names-au.json.gz
 
+      - name: Byg Polen (Rejestr Produktów Leczniczych) for real
+        run: python build_names.py --country pl --out names-pl.json.gz
+
+      - name: Byg Schweiz (Swissmedic) for real
+        run: python build_names.py --country ch --out names-ch.json.gz
+
+      - name: Byg Singapore (HSA) for real
+        run: python build_names.py --country sg --out names-sg.json.gz
+
+      - name: Byg Tjekkiet (SÚKL) for real
+        run: python build_names.py --country cz --out names-cz.json.gz
+
       - name: Stikprøver
         run: |
           python - <<'PY'
@@ -60,6 +72,10 @@ jobs:
                            "Oralcon", "Lo-", "Mercilon", "Brevinor", "Cerazette", "Levonorg", "Ethinyl", "Norimin", "Yaz", "Vyvanse", "Ventolin", "Ibuprofen", "Nurofen", "Panadol"],
                     "it": ["Tachipirina", "Moment", "Brufen", "Ritalin", "Medikinet", "Elvanse", "Yasmin", "Loette", "Eutirox", "Torvast", "Paracetamolo", "Atorvastatina"],
                     "es": ["Gelocatil", "Dalsy", "Espidifen", "Concerta", "Elvanse", "Medikinet", "Yasmin", "Eutirox", "Cardyl", "Paracetamol", "Ibuprofeno", "Atorvastatina"],
+                    "pl": ["Concerta", "Medikinet", "Elvanse", "Apap", "Ibuprom", "Nurofen", "Euthyrox", "Letrox", "Yasmin", "Microgynon", "Sortis", "Atorvastatin", "Paracetamol", "Methylphenid"],
+                    "ch": ["Concerta", "Ritalin", "Medikinet", "Elvanse", "Dafalgan", "Panadol", "Algifor", "Euthyrox", "Eltroxin", "Microgynon", "Yasmin", "Sortis", "Atorvastatin", "Methylphenid", "Paracetamol"],
+                    "cz": ["Concerta", "Ritalin", "Medikinet", "Paralen", "Ibalgin", "Nurofen", "Euthyrox", "Letrox", "Yasminelle", "Sortis", "Atorvastatin", "Paracetamol", "Methylfenid"],
+                    "sg": ["Concerta", "Ritalin", "Medikinet", "Panadol", "Pamol", "Nurofen", "Euthyrox", "Eltroxin", "Yasmin", "Microgynon", "Lipitor", "Atorvastatin", "Paracetamol", "Methylphenid"],
                     "au": ["Vyvanse", "Ritalin", "Concerta", "Levlen", "Microgynon", "Yaz", "Lipitor", "Eltroxin", "Ventolin", "Atorvastatin", "Paracetamol", "APO-"]}
           for c, qs in probes.items():
               d = json.load(gzip.open(f"names-{c}.json.gz"))
