@@ -32,65 +32,52 @@ jobs:
         continue-on-error: true
         run: |
           python - <<'PY'
-          import io, re, zipfile, csv, requests
+          import io, re, zipfile, csv, collections, requests
           H = {"User-Agent": "Mozilla/5.0 (erindra-data probe)"}
-          def get(u, **kw):
+          def get(u):
               try:
-                  r = requests.get(u, headers=H, timeout=(30, 300), **kw)
-                  print(f"-- {u} -> {r.status_code} {len(r.content)} bytes {r.headers.get('content-type')}")
-                  return r
-              except Exception as e:
-                  print(f"-- {u} -> FEJL {e}")
-          def links(r, pat):
-              if r is None: return []
-              ls = sorted(set(re.findall(r'href="([^"]+)"', r.text)))
-              return [l for l in ls if re.search(pat, l, re.I)]
-          def terms(r, words):
-              if r is None: return
-              t = re.sub(r"<[^>]+>", " ", r.text); t = re.sub(r"\s+", " ", t)
-              for w in words:
-                  for m in re.finditer(w, t, re.I):
-                      print("   ...", t[max(0, m.start()-200): m.end()+300])
-                      break
+                  r = requests.get(u, headers=H, timeout=(30, 300)); print(f"-- {u} -> {r.status_code} {len(r.content)}"); return r
+              except Exception as e: print(f"-- {u} -> FEJL {e}")
+          Q = ["Concerta", "Medikinet", "Ritalin", "Elvanse", "Yasmin", "Euthyrox", "Apap", "Ibuprom", "Paracetamol", "Atorvastatin", "Dafalgan", "Panadol", "Microgynon", "Lipitor", "Sortis", "Methylphen", "Letrox", "Eltroxin"]
           print("===== PL")
           r = get("https://api.dane.gov.pl/resources/65520,wykaz-produktow-leczniczych-plik-w-formacie-csv/file")
-          if r is not None and r.ok:
-              txt = r.content.decode("utf-8-sig", "replace").splitlines()
-              print(len(txt)); [print("  ", l[:400]) for l in txt[:4]]
-          print("===== SG")
-          r = get("https://api-open.data.gov.sg/v1/public/api/datasets/d_767279312753558cbf19d48344577084/poll-download")
-          if r is not None and r.ok:
-              print(r.text[:300])
-              u = r.json().get("data", {}).get("url")
-              if u:
-                  r2 = get(u)
-                  rows = r2.content.decode("utf-8-sig", "replace").splitlines()
-                  print(len(rows)); [print("  ", l[:300]) for l in rows[:5]]
+          rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig")), delimiter=";"))
+          h = rows[0]; print(h); print(len(rows))
+          for c in ("Rodzaj preparatu", "Ważność pozwolenia", "Typ procedury"):
+              if c in h: print(c, collections.Counter(x[h.index(c)] for x in rows[1:] if len(x) == len(h)).most_common(8))
+          ni = h.index("Nazwa Produktu Leczniczego")
+          for q in Q:
+              hits = [x for x in rows[1:] if len(x) == len(h) and x[ni].lower().startswith(q.lower())][:3]
+              for x in hits: print(q, "|", " | ".join(f"{h[i]}={x[i][:60]!r}" for i in range(len(h)) if i not in (h.index("Opakowanie"),)))
           print("===== CH")
-          r = get("https://ogd.swissmedic.cloud/ogd-arzneimittel/Daten/OGD.zip")
-          if r is not None and r.ok:
-              z = zipfile.ZipFile(io.BytesIO(r.content))
-              for i in z.infolist():
-                  print("  ", i.filename, i.file_size)
-                  print("     ", z.read(i.filename)[:600])
-          for u in ["https://opendata.swiss/api/3/action/package_show?id=daten-von-human-und-tierarzneimitteln"]:
-              r = get(u)
-              if r is not None and r.ok:
-                  j = r.json()["result"]
-                  print("  license:", j.get("license_id"), j.get("license_title"), j.get("terms_of_use"))
-                  for res in j.get("resources", []): print("   res:", res.get("url"), res.get("rights"), res.get("license"))
+          z = zipfile.ZipFile(io.BytesIO(get("https://ogd.swissmedic.cloud/ogd-arzneimittel/Daten/OGD.zip").content))
+          from xml.etree import ElementTree as ET
+          def recs(fn, tag):
+              out = []
+              for ev, el in ET.iterparse(io.BytesIO(z.read(fn))):
+                  if el.tag.split("}")[-1] == tag:
+                      out.append({c.tag.split("}")[-1]: (c.text or "") for c in el}); el.clear()
+              return out
+          pr = recs("OGD-Praeparate.XML", "PRAEPARAT"); print(len(pr)); print(pr[0]); print(pr[1000])
+          for k in ("VERWENDUNG", "ZULASSUNGSSTATUS", "ZULASSUNGSART", "ABGABEKATEGORIE"):
+              if k in pr[0]: print(k, collections.Counter(p[k] for p in pr).most_common(10))
+          for q in Q:
+              for p in [p for p in pr if p["PRAEPARATENAME"].lower().startswith(q.lower())][:3]: print(q, "|", p)
+          sq = recs("OGD-Sequenzen.XML", "SEQUENZ"); print(len(sq)); print(sq[0])
+          print("ZULASSUNGSSTATUS seq", collections.Counter(s.get("ZULASSUNGSSTATUS") for s in sq).most_common(8))
+          print("===== SG")
+          j = get("https://api-open.data.gov.sg/v1/public/api/datasets/d_767279312753558cbf19d48344577084/poll-download").json()
+          t = requests.get(j["data"]["url"], timeout=300).content.decode("utf-8-sig")
+          rows = list(csv.DictReader(io.StringIO(t)))
+          print(collections.Counter(r["Forensicclassification"] for r in rows).most_common())
+          import random; random.seed(1)
+          for r in random.sample(rows, 25): print(r["Productname"], "|", r["Activeingredients"], "|", r["Dosageform"])
+          for q in Q:
+              for r in [r for r in rows if r["Productname"].lower().startswith(q.lower())][:3]: print(q, "|", r["Productname"], "|", r["Activeingredients"])
           print("===== CZ")
-          r = get("https://opendata.sukl.cz/?q=katalog/databaze-lecivych-pripravku-dlp")
-          print(links(r, r"zip|csv|DLP")[:20]); terms(r, ["licen", "podmínk", "CC BY", "užití"])
-          r = get("https://opendata.sukl.cz/")
-          terms(r, ["licen", "podmínk", "CC BY", "užití"])
-          print("===== BR")
-          r = get("https://dados.anvisa.gov.br/dados/DADOS_ABERTOS_MEDICAMENTOS.csv")
-          if r is not None and r.ok:
-              rows = r.content.decode("latin-1").splitlines()
-              print(len(rows)); [print("  ", l[:400]) for l in rows[:4]]
-          r = get("https://dados.anvisa.gov.br/dados/")
-          print(links(r, r"MEDICAMENTO|licen")[:30])
+          for u in ["https://opendata.sukl.gov.cz/?q=katalog/databaze-lecivych-pripravku-dlp", "https://opendata.sukl.gov.cz/katalog-otevrenych-dat"]:
+              r = get(u)
+              if r is not None: print(sorted(set(re.findall(r'href="([^"]+)"', r.text)))[:80])
           PY
 
       - name: Byg Canada (Health Canada DPD) for real
