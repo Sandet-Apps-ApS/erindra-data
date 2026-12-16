@@ -62,11 +62,19 @@ jobs:
         continue-on-error: true
         run: |
           python - <<'PY'
-          import re, requests
-          r = requests.get("https://opendata.sukl.gov.cz/katalog-otevrenych-dat/databaze-lecivych-pripravku-dlp", headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
-          print(r.status_code)
-          print([l for l in sorted(set(re.findall(r'href="([^"]+)"', r.text))) if re.search(r"zip|csv|dlp|DLP|soubor", l)][:60])
-          t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text)); i = t.find("Popis"); print(t[i:i+1500])
+          import io, re, zipfile, requests
+          z = zipfile.ZipFile(io.BytesIO(requests.get("https://opendata.sukl.gov.cz/soubory/SOD20261215/DLP20261215.zip", headers={"User-Agent": "Mozilla/5.0"}, timeout=300).content))
+          for i in z.infolist(): print(i.filename, i.file_size)
+          for n in z.namelist():
+              if re.search(r"lecivepripravky|leciva|slozeni|latky|stav|reg", n, re.I):
+                  raw = z.read(n)
+                  t = raw.decode("cp1250", "replace").splitlines()
+                  print("==", n, len(t)); [print("  ", l[:400]) for l in t[:3]]
+          lp = [n for n in z.namelist() if "lecivepripravky" in n.lower()]
+          if lp:
+              t = z.read(lp[0]).decode("cp1250", "replace").splitlines()
+              for q in ("CONCERTA", "RITALIN", "MEDIKINET", "PARALEN", "IBALGIN", "EUTHYROX", "YASMIN", "SORTIS", "ATORVASTATIN", "ELVANSE"):
+                  print(q, [l[:300] for l in t if (";" + q) in l.upper()][:2])
           PY
 
       - name: Stikprøver

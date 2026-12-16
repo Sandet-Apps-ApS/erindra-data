@@ -799,7 +799,7 @@ PL_SALT = {"hydrochloridum", "hydrobromidum", "natricum", "kalicum", "calcicum",
            "fumaras", "succinas", "acetas", "bromidum", "propionas", "dipropionas", "valeras",
            "furoas", "hyclas", "trihydricum", "dihydricum", "monohydricum", "hemihydricum",
            "anhydricum", "hydrochloridi", "natrii", "kalii", "calcii", "magnesii"}
-PL_STRENGTH = re.compile(r"(\s+(\d[\d,.]*\s*(mg|mcg|µg|g|ml|j\.?m\.?|%|iu)?(/\S+)?|forte|mite))+$",
+PL_STRENGTH = re.compile(r"(\s+(\d[\d,.]*\s*(mg|mcg|µg|g|ml|j\.?m\.?|%|iu|mikrogram\w*|miligram\w*)?(/\S+)?|forte|mite))+$",
                          re.IGNORECASE)
 
 
@@ -868,7 +868,7 @@ CH_STRENGTH = re.compile(r"\s+\d[\d'.,]*\s*(mg|µg|mcg|g|ml|i\.?e\.?|ie|%)(/\S+)
 def ch_clean(name: str) -> str:
     """"Concerta, Retardtabletten" -> "Concerta"; "Paracetamol-Mepha 500 mg, Filmtabletten" ->
     "Paracetamol-Mepha"; "Microgynon 30, Dragées" -> "Microgynon 30"."""
-    name = (name or "").split(",")[0]
+    name = (name or "").split(", ")[0]
     name = CH_STRENGTH.sub("", re.sub(r"\s+", " ", name)).strip(" ,;-")
     return name if name[:1].isalpha() else ""
 
