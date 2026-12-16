@@ -1,7 +1,7 @@
 name: Navnelister (navneforslag)
 
 # Bygger de små navnelister, som Erindra-appen foreslår medicinnavne fra, mens man taster
-# ("Hvad hedder den?"). Én fil pr. land: names-dk/no/us/gb/ca/ie/fr/nz/it/es/au/pl/ch/sg.json.gz. Telefonen henter hele filen for sit
+# ("Hvad hedder den?"). Én fil pr. land: names-dk/no/us/gb/ca/ie/fr/nz/it/es/au/pl/ch/sg/cz.json.gz. Telefonen henter hele filen for sit
 # land og søger lokalt, så intet af det, brugeren taster, sendes nogen steder.
 #
 # Filerne lægges på det faste release-tag "navnelister" og markeres IKKE som latest: appens
@@ -86,6 +86,10 @@ jobs:
         continue-on-error: true  # one source being down must not stop the other lists
         run: python build_names.py --country sg --out names-sg.json.gz
 
+      - name: Tjekkiet (SÚKL)
+        continue-on-error: true  # one source being down must not stop the other lists
+        run: python build_names.py --country cz --out names-cz.json.gz
+
       # Storbritannien kræver en gratis TRUD-konto (NHS England) med abonnement på dm+d og
       # repo-secret TRUD_API_KEY. Uden nøglen springes landet over, og de andre lister udgives som før.
       - name: Storbritannien (dm+d)
@@ -116,12 +120,13 @@ jobs:
             names-pl.json.gz
             names-ch.json.gz
             names-sg.json.gz
+            names-cz.json.gz
 
       # Published what we could; now make the run red if a list is missing, so a failing source is noticed.
       - name: Tjek at alle lister blev bygget
         run: |
           missing=""
-          for c in dk no us gb ca ie fr nz it es au pl ch sg; do
+          for c in dk no us gb ca ie fr nz it es au pl ch sg cz; do
             [ -f "names-$c.json.gz" ] || missing="$missing $c"
           done
           if [ -n "$missing" ]; then echo "::error::Ikke bygget denne gang:$missing (forrige fil er stadig udgivet)"; exit 1; fi

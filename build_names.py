@@ -53,7 +53,7 @@ from xml.etree.ElementTree import iterparse
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
 MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000, "es": 2000, "au": 800,
-             "pl": 2000, "ch": 2000, "sg": 1000}  # a list smaller than this means the source changed
+             "pl": 2000, "ch": 2000, "sg": 1000, "cz": 2000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -68,6 +68,7 @@ SOURCES = {
     "au": "PBS.gov.au (Pharmaceutical Benefits Scheme, Australian Government Department of Health, Disability and Ageing)",
     "pl": "Rejestr Produktów Leczniczych, Centrum e-Zdrowia (dane.gov.pl), CC BY 4.0",
     "ch": "Swissmedic, Schweizerisches Heilmittelinstitut (opendata.swiss)",
+    "cz": "Zdroj dat: SÚKL (Státní ústav pro kontrolu léčiv), podmínky užití: opendata.sukl.gov.cz/podminky-uziti-otevrenych-dat",
     "sg": "Health Sciences Authority (HSA), data.gov.sg, Singapore Open Data Licence",
     "es": "Fuente de la información: Agencia Española de Medicamentos y Productos Sanitarios www.aemps.gob.es",
 }
@@ -89,6 +90,7 @@ PBS_API = "https://data-api.health.gov.au/pbs/api/v3"
 PBS_PUBLIC_KEY = "2384af7c667342ceb5a736fe29f1dc6b"
 PL_RPL_CSV = "https://api.dane.gov.pl/resources/65520,wykaz-produktow-leczniczych-plik-w-formacie-csv/file"
 SWISSMEDIC_OGD = "https://ogd.swissmedic.cloud/ogd-arzneimittel/Daten/OGD.zip"
+SUKL_DLP_PAGE = "https://opendata.sukl.gov.cz/katalog-otevrenych-dat/databaze-lecivych-pripravku-dlp"
 SG_DATASET = "https://api-open.data.gov.sg/v1/public/api/datasets/d_767279312753558cbf19d48344577084/poll-download"
 PHARMAC_ARCHIVE = "https://schedule.pharmac.govt.nz/pub/schedule/archive/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
@@ -909,6 +911,75 @@ def ch_pairs_from_zip(zip_bytes: bytes):
         yield name, generic
 
 
+# --- Tjekkiet (SÚKL, databáze léčivých přípravků DLP) -------------------------------------------
+
+CZ_SALT = {"hydrochlorid", "hydrobromid", "vápenatá", "sodná", "draselná", "hořečnatá", "sůl", "soli",
+           "trihydrát", "dihydrát", "monohydrát", "hemihydrát", "seskvihydrát", "bezvodý", "bezvodá",
+           "maleinan", "mesilát", "dimesylát", "besilát", "tartarát", "citrát", "fosfát", "fumarát",
+           "sukcinát", "acetát", "sulfát", "bromid", "propionát", "dipropionát", "valerát", "furoát"}
+
+
+def cz_generic(name: str) -> str:
+    """"METHYLFENIDÁT-HYDROCHLORID" -> "Methylfenidát"; "ATORVASTATIN VÁPENATÁ SŮL TRIHYDRÁT" ->
+    "Atorvastatin"; "LEVOTHYROXIN SODNÁ SŮL" -> "Levothyroxin"."""
+    words = PAREN_ANY.sub("", name).lower().split()
+    if words and "-" in words[-1]:
+        head, _, tail = words[-1].rpartition("-")
+        if tail in CZ_SALT:
+            words[-1] = head
+    while len(words) > 1 and words[-1] in CZ_SALT:
+        words.pop()
+    g = " ".join(words)
+    return g[:1].upper() + g[1:]
+
+
+def cz_pairs_from_zip(zip_bytes: bytes):
+    """Registered (REG "R") products with at least one pack supplied lately (DODAVKY "1"). The
+    substance is the Czech name of the single active substance; combinations get none."""
+    z = zipfile.ZipFile(io.BytesIO(zip_bytes))
+
+    def rows(suffix):
+        member = next((n for n in z.namelist() if n.lower().endswith(suffix)), None)
+        if member is None:
+            raise SystemExit(f"cz: {suffix} mangler i DLP-filen")
+        return csv.DictReader(io.StringIO(z.read(member).decode("cp1250", errors="replace")), delimiter=";")
+
+    latky = {r["KOD_LATKY"]: r.get("NAZEV") or r.get("NAZEV_INN") or "" for r in rows("dlp_lecivelatky.csv")}
+    active: dict[str, set] = {}
+    for r in rows("dlp_slozeni.csv"):
+        if r.get("S") == "L":
+            active.setdefault(r["KOD_SUKL"], set()).add(r["KOD_LATKY"])
+    seen = set()
+    seen_generic = set()
+    for r in rows("dlp_lecivepripravky.csv"):
+        if r.get("REG") != "R" or r.get("DODAVKY") != "1":
+            continue
+        name = ie_clean(ca_title(re.sub(r"\s+", " ", r.get("NAZEV") or "").strip()))
+        if len(name) < 2:
+            continue
+        subs = active.get(r["KOD_SUKL"], set())
+        generic = cz_generic(latky.get(next(iter(subs)), "")) if len(subs) == 1 else None
+        generic = generic or None
+        if (name, generic) in seen:
+            continue
+        seen.add((name, generic))
+        if generic and (_fold_ascii(name).startswith(_fold_ascii(generic)) or _is_house_generic(name, generic)):
+            if generic.casefold() not in seen_generic:  # "Atorvastatin Ratiopharm GmbH" -> "Atorvastatin"
+                seen_generic.add(generic.casefold())
+                yield generic, None
+            continue
+        yield name, generic
+
+
+def latest_dlp_url(session) -> str:
+    r = session.get(SUKL_DLP_PAGE, headers=UA, timeout=60)
+    r.raise_for_status()
+    found = sorted(set(re.findall(r'(/soubory/SOD(\d{8})/DLP\2\.zip)', r.text)), key=lambda m: m[1])
+    if not found:
+        raise SystemExit("cz: fandt ingen DLP-fil på SÚKL's side.")
+    return "https://opendata.sukl.gov.cz" + found[-1][0]
+
+
 # --- Singapore (HSA, data.gov.sg) ----------------------------------------------------------------
 
 SG_FORM = re.compile(r"\s+(extended|prolonged|modified|sustained|controlled|delayed)[- ]release\b.*$",
@@ -1037,7 +1108,7 @@ def download(session, url: str, tries: int = 3) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au", "pl", "ch", "sg"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au", "pl", "ch", "sg", "cz"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
     ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie/nz: a local XML, instead of downloading")
@@ -1054,6 +1125,16 @@ def main():
         blob = (open(args.source_file, "rb").read() if args.source_file
                 else (print(f"Henter {SWISSMEDIC_OGD}", file=sys.stderr), download(requests.Session(), SWISSMEDIC_OGD))[1])
         pairs = ch_pairs_from_zip(blob)
+    elif args.country == "cz":
+        import requests
+        if args.source_file:
+            blob = open(args.source_file, "rb").read()
+        else:
+            sess = requests.Session()
+            url = latest_dlp_url(sess)
+            print(f"Henter {url}", file=sys.stderr)
+            blob = download(sess, url)
+        pairs = cz_pairs_from_zip(blob)
     elif args.country == "sg":
         import requests
         text = (open(args.source_file, encoding="utf-8-sig").read() if args.source_file

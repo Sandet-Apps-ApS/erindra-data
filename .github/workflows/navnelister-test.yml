@@ -58,24 +58,8 @@ jobs:
       - name: Byg Singapore (HSA) for real
         run: python build_names.py --country sg --out names-sg.json.gz
 
-      - name: Midlertidig undersøgelse (Tjekkiet)
-        continue-on-error: true
-        run: |
-          python - <<'PY'
-          import io, re, zipfile, requests
-          z = zipfile.ZipFile(io.BytesIO(requests.get("https://opendata.sukl.gov.cz/soubory/SOD20261215/DLP20261215.zip", headers={"User-Agent": "Mozilla/5.0"}, timeout=300).content))
-          for i in z.infolist(): print(i.filename, i.file_size)
-          for n in z.namelist():
-              if re.search(r"lecivepripravky|leciva|slozeni|latky|stav|reg", n, re.I):
-                  raw = z.read(n)
-                  t = raw.decode("cp1250", "replace").splitlines()
-                  print("==", n, len(t)); [print("  ", l[:400]) for l in t[:3]]
-          lp = [n for n in z.namelist() if "lecivepripravky" in n.lower()]
-          if lp:
-              t = z.read(lp[0]).decode("cp1250", "replace").splitlines()
-              for q in ("CONCERTA", "RITALIN", "MEDIKINET", "PARALEN", "IBALGIN", "EUTHYROX", "YASMIN", "SORTIS", "ATORVASTATIN", "ELVANSE"):
-                  print(q, [l[:300] for l in t if (";" + q) in l.upper()][:2])
-          PY
+      - name: Byg Tjekkiet (SÚKL) for real
+        run: python build_names.py --country cz --out names-cz.json.gz
 
       - name: Stikprøver
         run: |
@@ -90,6 +74,7 @@ jobs:
                     "es": ["Gelocatil", "Dalsy", "Espidifen", "Concerta", "Elvanse", "Medikinet", "Yasmin", "Eutirox", "Cardyl", "Paracetamol", "Ibuprofeno", "Atorvastatina"],
                     "pl": ["Concerta", "Medikinet", "Elvanse", "Apap", "Ibuprom", "Nurofen", "Euthyrox", "Letrox", "Yasmin", "Microgynon", "Sortis", "Atorvastatin", "Paracetamol", "Methylphenid"],
                     "ch": ["Concerta", "Ritalin", "Medikinet", "Elvanse", "Dafalgan", "Panadol", "Algifor", "Euthyrox", "Eltroxin", "Microgynon", "Yasmin", "Sortis", "Atorvastatin", "Methylphenid", "Paracetamol"],
+                    "cz": ["Concerta", "Ritalin", "Medikinet", "Paralen", "Ibalgin", "Nurofen", "Euthyrox", "Letrox", "Yasminelle", "Sortis", "Atorvastatin", "Paracetamol", "Methylfenid"],
                     "sg": ["Concerta", "Ritalin", "Medikinet", "Panadol", "Pamol", "Nurofen", "Euthyrox", "Eltroxin", "Yasmin", "Microgynon", "Lipitor", "Atorvastatin", "Paracetamol", "Methylphenid"],
                     "au": ["Vyvanse", "Ritalin", "Concerta", "Levlen", "Microgynon", "Yaz", "Lipitor", "Eltroxin", "Ventolin", "Atorvastatin", "Paracetamol", "APO-"]}
           for c, qs in probes.items():
