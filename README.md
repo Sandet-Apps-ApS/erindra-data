@@ -48,4 +48,9 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
   skal vilkårene (link) med. Kildeteksten i filen indeholder derfor linket. Kun registrerede
   lægemidler, der er leveret for nylig (DODAVKY 1), uden homøopatika.
 
+Lande uden egen liste får en fælles liste (`build_global.py`): de navne, der står i mindst to af
+landelisterne ovenfor (internationale mærker og generiske stoffer), med engelske stofnavne og alle
+kilderne nævnt i `source`. Den udgives som `names-<land>.json.gz` for hvert landekode uden egen
+liste (appen kræver, at filens `country` er landets kode). Landene med egen liste står i `OWN`.
+
 Listerne indeholder kun navn og aktivt stof. Telefonen henter hele filen og søger lokalt.

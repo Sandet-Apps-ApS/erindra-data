@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - build_names.py
+      - build_global.py
       - "test_build_names_*.py"
       - .github/workflows/navnelister*.yml
 
@@ -60,6 +61,20 @@ jobs:
 
       - name: Byg Tjekkiet (SÚKL) for real
         run: python build_names.py --country cz --out names-cz.json.gz
+
+      - name: Byg fælles liste for real
+        run: |
+          python build_global.py --lists . --out-dir global
+          ls global | wc -l
+          python - <<'PY'
+          import gzip, json
+          d = json.load(gzip.open("global/names-de.json.gz"))
+          assert d["country"] == "de" and not __import__("os").path.exists("global/names-dk.json.gz")
+          n = d["names"]
+          print(len(n), "navne i names-de")
+          for q in ["Elvanse", "Vyvanse", "Concerta", "Ritalin", "Medikinet", "Paracetamol", "Panadol", "Nurofen", "Yasmin", "Microgynon", "Euthyrox", "Lipitor", "Sortis", "Aspirin", "Tylenol"]:
+              print(f"{q:>12}: {[x for x in n if x[0].lower().startswith(q.lower())][:5]}")
+          PY
 
       - name: Stikprøver
         run: |

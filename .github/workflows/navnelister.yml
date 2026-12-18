@@ -98,6 +98,12 @@ jobs:
         run: python build_names.py --country gb --out names-gb.json.gz
 
       # Lists that failed this run are simply not uploaded; the previous file stays on the release.
+      # Lands without their own list get one shared list: names found in at least two countries'
+      # lists. One copy per country code (the app checks "country"); own-list countries are never touched.
+      - name: Fælles liste til lande uden egen liste
+        continue-on-error: true
+        run: python build_global.py --lists . --out-dir global
+
       - name: Udgiv på tagget navnelister
         uses: softprops/action-gh-release@v3
         with:
@@ -121,6 +127,7 @@ jobs:
             names-ch.json.gz
             names-sg.json.gz
             names-cz.json.gz
+            global/names-*.json.gz
 
       # Published what we could; now make the run red if a list is missing, so a failing source is noticed.
       - name: Tjek at alle lister blev bygget
