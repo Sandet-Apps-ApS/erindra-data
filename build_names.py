@@ -53,7 +53,7 @@ from xml.etree.ElementTree import iterparse
 UA = {"User-Agent": "erindra-data build (+https://github.com/Sandet-Apps-ApS/erindra-data)"}
 MAX_BYTES = 2 * 1024 * 1024
 MIN_NAMES = {"dk": 1000, "no": 1000, "us": 2000, "gb": 2000, "ca": 2000, "ie": 1000, "fr": 2000, "nz": 800, "it": 2000, "es": 2000, "au": 800,
-             "pl": 2000, "ch": 2000, "sg": 1000, "cz": 2000}  # a list smaller than this means the source changed
+             "pl": 2000, "ch": 2000, "sg": 1000, "cz": 2000, "nl": 2000}  # a list smaller than this means the source changed
 
 SOURCES = {
     "dk": "Lægemiddelstyrelsen / Medicinpriser",
@@ -69,6 +69,7 @@ SOURCES = {
     "pl": "Rejestr Produktów Leczniczych, Centrum e-Zdrowia (dane.gov.pl), CC BY 4.0",
     "ch": "Swissmedic, Schweizerisches Heilmittelinstitut (opendata.swiss)",
     "cz": "Zdroj dat: SÚKL (Státní ústav pro kontrolu léčiv), podmínky užití: opendata.sukl.gov.cz/podminky-uziti-otevrenych-dat",
+    "nl": "Bron: College ter Beoordeling van Geneesmiddelen (CBG-MEB), Geneesmiddeleninformatiebank, www.geneesmiddeleninformatiebank.nl",
     "sg": "Health Sciences Authority (HSA), data.gov.sg, Singapore Open Data Licence",
     "es": "Fuente de la información: Agencia Española de Medicamentos y Productos Sanitarios www.aemps.gob.es",
 }
@@ -91,6 +92,7 @@ PBS_PUBLIC_KEY = "2384af7c667342ceb5a736fe29f1dc6b"
 PL_RPL_CSV = "https://api.dane.gov.pl/resources/65520,wykaz-produktow-leczniczych-plik-w-formacie-csv/file"
 SWISSMEDIC_OGD = "https://ogd.swissmedic.cloud/ogd-arzneimittel/Daten/OGD.zip"
 SUKL_DLP_PAGE = "https://opendata.sukl.gov.cz/katalog-otevrenych-dat/databaze-lecivych-pripravku-dlp"
+CBG_METADATA = "https://www.geneesmiddeleninformatiebank.nl/metadata.csv"
 SG_DATASET = "https://api-open.data.gov.sg/v1/public/api/datasets/d_767279312753558cbf19d48344577084/poll-download"
 PHARMAC_ARCHIVE = "https://schedule.pharmac.govt.nz/pub/schedule/archive/"
 TRUD_DMD_RELEASES = "https://isd.digital.nhs.uk/trud/api/v1/keys/{key}/items/24/releases?latest"
@@ -1006,6 +1008,49 @@ def latest_dlp_url(session) -> str:
     return "https://opendata.sukl.gov.cz" + found[-1][0]
 
 
+# --- Holland (CBG-MEB, Geneesmiddeleninformatiebank) ---------------------------------------------
+
+def nl_clean(name: str) -> str:
+    """"Concerta 18 mg, tabletten met verlengde afgifte" -> "Concerta"; "Xylocaine 50 mg/g Zalf,
+    hydrofiele zalf" -> "Xylocaine"; "Yasmin, filmomhulde tabletten" -> "Yasmin"."""
+    name = re.sub(r"\s+", " ", (name or "").split(", ")[0]).strip()
+    name = GB_STRENGTH.sub("", name).strip(" ,;-")
+    return name if name[:1].isalpha() else ""
+
+
+def nl_pairs_from_text(text: str):
+    """CBG's metadata.csv (pipe-separated): every product registered in the Netherlands, also the
+    centrally authorised ones (EU/). Homeopathic registrations (RVH) are left out. The substance is
+    the English ATC name when the product has one active substance. A name that is the substance
+    plus a company ("Atorvastatine Sandoz") collapses to the Dutch substance word."""
+    rows = csv.DictReader(io.StringIO(text), delimiter="|")
+    need = ["SOORT", "PRODUCTNAAM", "ATC", "WERKZAMESTOFFEN"]
+    if rows.fieldnames is None or any(c not in rows.fieldnames for c in need):
+        raise SystemExit(f"nl: kolonner mangler: {rows.fieldnames}")
+    seen_generic = set()
+    for r in rows:
+        if (r.get("SOORT") or "").strip().upper().startswith("RVH"):
+            continue
+        name = nl_clean(r.get("PRODUCTNAAM") or "")
+        if len(name) < 2:
+            continue
+        atc = (r.get("ATC") or "").strip()
+        werk = (r.get("WERKZAMESTOFFEN") or "").strip()
+        generic = None
+        m = re.match(r"([A-Z]\d\d[A-Z]{2}\d\d)\s*-\s*(.+)$", atc)
+        if m and werk and "#" not in werk and not re.search(r"combination|\band\b|,", m.group(2), re.IGNORECASE):
+            generic = ie_generic(m.group(2).lower())
+        if generic:
+            first = re.split(r"[\s-]", name)[0]
+            ff, stem = _fold_ascii(first), _fold_ascii(generic)
+            if len(ff) >= 5 and (ff.startswith(stem) or stem.startswith(ff[:len(ff) - 1])) and len(ff) >= len(stem) - 2:
+                if ff not in seen_generic:  # "Atorvastatine Sandoz" -> "Atorvastatine"
+                    seen_generic.add(ff)
+                    yield first, None
+                continue
+        yield name, generic
+
+
 # --- Singapore (HSA, data.gov.sg) ----------------------------------------------------------------
 
 SG_FORM = re.compile(r"\s+(extended|prolonged|modified|sustained|controlled|delayed)[- ]release\b.*$",
@@ -1134,7 +1179,7 @@ def download(session, url: str, tries: int = 3) -> bytes:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au", "pl", "ch", "sg", "cz"])
+    ap.add_argument("--country", required=True, choices=["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au", "pl", "ch", "sg", "cz", "nl"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--medicinpriser", help="dk: path to medicinpriser.json.gz")
     ap.add_argument("--source-file", help="no/us/gb/ca: a local zip, ie/nz: a local XML, instead of downloading")
@@ -1151,6 +1196,14 @@ def main():
         blob = (open(args.source_file, "rb").read() if args.source_file
                 else (print(f"Henter {SWISSMEDIC_OGD}", file=sys.stderr), download(requests.Session(), SWISSMEDIC_OGD))[1])
         pairs = ch_pairs_from_zip(blob)
+    elif args.country == "nl":
+        import requests
+        if args.source_file:
+            blob = open(args.source_file, "rb").read()
+        else:
+            print(f"Henter {CBG_METADATA}", file=sys.stderr)
+            blob = download(requests.Session(), CBG_METADATA)
+        pairs = nl_pairs_from_text(_decode_bdpm(blob).lstrip("\ufeff"))
     elif args.country == "cz":
         import requests
         if args.source_file:

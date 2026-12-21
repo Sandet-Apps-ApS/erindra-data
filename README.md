@@ -47,6 +47,9 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
   også kommercielt, SÚKL skal nævnes som kilde, betydningen må ikke ændres, og videregives data,
   skal vilkårene (link) med. Kildeteksten i filen indeholder derfor linket. Kun registrerede
   lægemidler, der er leveret for nylig (DODAVKY 1), uden homøopatika.
+- `names-nl.json.gz` fra CBG-MEB's Geneesmiddeleninformatiebank (`metadata.csv`, opdateres hver
+  onsdag). Skriftlig tilladelse 21/12 2026 (se `docs/licenser/`): kilden og link til
+  www.geneesmiddeleninformatiebank.nl skal nævnes. Uden homøopatiske registreringer (RVH).
 
 Lande uden egen liste får en fælles liste (`build_global.py`): de navne, der står i mindst to af
 landelisterne ovenfor (internationale mærker og generiske stoffer), med engelske stofnavne og alle
