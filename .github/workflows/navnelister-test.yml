@@ -62,28 +62,8 @@ jobs:
       - name: Byg Tjekkiet (SÚKL) for real
         run: python build_names.py --country cz --out names-cz.json.gz
 
-      - name: Midlertidig undersøgelse (Holland)
-        continue-on-error: true
-        run: |
-          python - <<'PY'
-          import csv, io, collections, requests
-          r = requests.get("https://www.geneesmiddeleninformatiebank.nl/metadata.csv", headers={"User-Agent": "Mozilla/5.0"}, timeout=300)
-          print(r.status_code, len(r.content), r.headers.get("content-type"))
-          raw = r.content
-          for enc in ("utf-8-sig", "cp1252"):
-              try: t = raw.decode(enc); print("enc", enc); break
-              except UnicodeDecodeError: pass
-          lines = t.splitlines(); print(len(lines)); [print("  ", l[:600]) for l in lines[:4]]
-          delim = ";" if lines[0].count(";") > lines[0].count(",") else ","
-          rows = list(csv.DictReader(io.StringIO(t), delimiter=delim))
-          print(list(rows[0].keys()))
-          for k in rows[0]:
-              c = collections.Counter(x[k] for x in rows)
-              if len(c) < 30: print(k, c.most_common(10))
-          name_col = next(k for k in rows[0] if "naam" in k.lower() or "name" in k.lower())
-          for q in ["Concerta", "Ritalin", "Medikinet", "Elvanse", "Paracetamol", "Panadol", "Nurofen", "Yasmin", "Microgynon", "Euthyrox", "Thyrax", "Lipitor", "Atorvastatine", "Methylfenidaat", "Equasym"]:
-              for x in [x for x in rows if x[name_col].lower().startswith(q.lower())][:3]: print(q, "|", {k: v[:80] for k, v in x.items()})
-          PY
+      - name: Byg Holland (CBG-MEB) for real
+        run: python build_names.py --country nl --out names-nl.json.gz
 
       - name: Byg fælles liste for real
         run: |
@@ -113,6 +93,7 @@ jobs:
                     "pl": ["Concerta", "Medikinet", "Elvanse", "Apap", "Ibuprom", "Nurofen", "Euthyrox", "Letrox", "Yasmin", "Microgynon", "Sortis", "Atorvastatin", "Paracetamol", "Methylphenid"],
                     "ch": ["Concerta", "Ritalin", "Medikinet", "Elvanse", "Dafalgan", "Panadol", "Algifor", "Euthyrox", "Eltroxin", "Microgynon", "Yasmin", "Sortis", "Atorvastatin", "Methylphenid", "Paracetamol"],
                     "cz": ["Concerta", "Ritalin", "Medikinet", "Paralen", "Ibalgin", "Nurofen", "Euthyrox", "Letrox", "Yasminelle", "Sortis", "Atorvastatin", "Paracetamol", "Methylfenid"],
+                    "nl": ["Concerta", "Ritalin", "Medikinet", "Equasym", "Elvanse", "Paracetamol", "Panadol", "Nurofen", "Yasmin", "Microgynon", "Euthyrox", "Thyrax", "Lipitor", "Atorvastatine", "Methylfenid", "Ozempic"],
                     "sg": ["Concerta", "Ritalin", "Medikinet", "Panadol", "Pamol", "Nurofen", "Euthyrox", "Eltroxin", "Yasmin", "Microgynon", "Lipitor", "Atorvastatin", "Paracetamol", "Methylphenid"],
                     "au": ["Vyvanse", "Ritalin", "Concerta", "Levlen", "Microgynon", "Yaz", "Lipitor", "Eltroxin", "Ventolin", "Atorvastatin", "Paracetamol", "APO-"]}
           for c, qs in probes.items():

@@ -22,11 +22,11 @@ import build_names as b
 
 # Countries with their own official list (build_names.py). Never overwritten by the global list,
 # also not when their own build failed this week (the previous file stays on the release).
-OWN = ["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au", "pl", "ch", "sg", "cz"]
+OWN = ["dk", "no", "us", "gb", "ca", "ie", "fr", "nz", "it", "es", "au", "pl", "ch", "sg", "cz", "nl"]
 
 # Spelling and substance are taken from the first list that has the name: English, mixed-case
 # lists first (RxTerms writes brands in capitals, so the US comes last).
-PRIORITY = ["gb", "ie", "au", "nz", "ca", "sg", "ch", "dk", "no", "it", "es", "fr", "pl", "cz", "us"]
+PRIORITY = ["gb", "ie", "au", "nz", "ca", "sg", "ch", "dk", "no", "nl", "it", "es", "fr", "pl", "cz", "us"]
 
 # Every ISO 3166-1 alpha-2 code the app can resolve (NameListCountry.alpha2 in the app).
 ALL_CODES = (
@@ -52,7 +52,8 @@ SOURCE = ("Names compiled from public medicine registers: "
           "Fuente de la información: Agencia Española de Medicamentos y Productos Sanitarios "
           "www.aemps.gob.es (ES); PBS.gov.au (AU); Rejestr Produktów Leczniczych, CC BY 4.0 (PL); "
           "Swissmedic (CH); HSA, Singapore Open Data Licence (SG); "
-          "SÚKL, opendata.sukl.gov.cz/podminky-uziti-otevrenych-dat (CZ). Updated")
+          "SÚKL, opendata.sukl.gov.cz/podminky-uziti-otevrenych-dat (CZ); "
+          "CBG-MEB, www.geneesmiddeleninformatiebank.nl (NL). Updated")
 
 
 ENGLISH = ["gb", "ie", "au", "nz", "ca", "sg", "ch", "us"]  # substance names in English INN
