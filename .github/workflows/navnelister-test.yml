@@ -29,6 +29,12 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -p "test_build_names_*.py" -v
 
+      - name: Byg Norge (FEST) for real
+        run: python build_names.py --country no --out names-no.json.gz
+
+      - name: Byg USA (RxTerms) for real
+        run: python build_names.py --country us --out names-us.json.gz
+
       - name: Byg Canada (Health Canada DPD) for real
         run: python build_names.py --country ca --out names-ca.json.gz
 
@@ -77,6 +83,19 @@ jobs:
           print(len(n), "navne i names-de")
           for q in ["Elvanse", "Vyvanse", "Concerta", "Ritalin", "Medikinet", "Paracetamol", "Panadol", "Nurofen", "Yasmin", "Microgynon", "Euthyrox", "Lipitor", "Sortis", "Aspirin", "Tylenol"]:
               print(f"{q:>12}: {[x for x in n if x[0].lower().startswith(q.lower())][:5]}")
+          PY
+
+      - name: P-piller er mærket i hver liste
+        run: |
+          python - <<'PY'
+          import glob, gzip, json
+          for path in sorted(glob.glob("names-*.json.gz")) + ["global/names-de.json.gz"]:
+              names = json.load(gzip.open(path))["names"]
+              pills = [n[0] for n in names if len(n) > 2]
+              print(f"== {path}: {len(pills)} p-piller af {len(names)}: {', '.join(pills)}")
+              assert 3 <= len(pills) <= 400, path
+              wrong = {"mirena", "kyleena", "nuvaring", "evra", "ellaone", "depo-provera", "nexplanon", "activelle"} & {p.casefold() for p in pills}
+              assert not wrong, (path, wrong)
           PY
 
       - name: Stikprøver
