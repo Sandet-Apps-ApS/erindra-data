@@ -106,7 +106,21 @@ jobs:
       # lists. One copy per country code (the app checks "country"); own-list countries are never touched.
       - name: Fælles liste til lande uden egen liste
         continue-on-error: true
-        run: python build_global.py --lists . --out-dir global
+        # A country whose source is down today counts with its published list, or the names it
+        # shares with one other country would drop out of the shared list.
+        run: |
+          mkdir -p lists
+          for c in dk no us gb ca ie fr nz it es au pl ch sg cz nl; do
+            if [ -f "names-$c.json.gz" ]; then
+              cp "names-$c.json.gz" lists/
+            else
+              echo "$c: bruger den udgivne liste"
+              curl -fsSL --retry 3 -o "lists/names-$c.json.gz" \
+                "https://github.com/$GITHUB_REPOSITORY/releases/download/navnelister/names-$c.json.gz" \
+                || rm -f "lists/names-$c.json.gz"
+            fi
+          done
+          python build_global.py --lists lists --out-dir global
 
       - name: Udgiv på tagget navnelister
         uses: softprops/action-gh-release@v3
