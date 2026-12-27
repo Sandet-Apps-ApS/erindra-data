@@ -137,6 +137,10 @@ _PILL_PROGESTOGEN = re.compile(r"(?<!eto)norgestrel|de[sz]ogestrel|gestoden|dros
                                r"norethindron|noretindron|dienogest|lynestren|linestren|chlormadin|clormadin|"
                                r"[ck]yproteron|ciproteron|eth?[iy]nodiol|nomegestrol")
 _PILL_WITH_ESTRADIOL = re.compile(r"dienogest|nomegestrol")
+# Same active substances as a pill, but hormone therapy or treatment of bleeding: Climen shares its
+# ATC code with Diane, the dienogest ones share their substances with Qlaira, Orgametril is
+# lynestrenol 5 mg.
+_NOT_PILLS = re.compile(r"(climen|climodien|lafamme|velbienne|mevaren|orgametril)\b")
 _PILL_ALONE = re.compile(r"de[sz]ogestrel|drospiren|(?<!levo)norgestrel|eth?[iy]nodiol|lynestrenol")
 _NORETHISTERONE = re.compile(r"noreth?ister|norethindron|noretindron")
 _MICRO = r"\s*(mcg|micro|mikro|µg|μg|ug)"
@@ -173,8 +177,11 @@ def is_pill(atc: str = "", substances=(), strength: str = "") -> bool:
 
 def mark_pill(pills: set | None, names, **product) -> None:
     """Remembers the names of a contraceptive pill, for finalize()."""
-    if pills is not None and is_pill(**product):
-        pills.update(clean_name(n).casefold() for n in names if n)
+    if pills is None or not is_pill(**product):
+        return
+    names = [clean_name(n).casefold() for n in names if n]
+    if not any(_NOT_PILLS.match(n) for n in names):
+        pills.update(names)
 
 
 def finalize(pairs, country: str, pills: set | None = None) -> dict:
@@ -1301,7 +1308,7 @@ def main():
         else:
             print(f"Henter {CBG_METADATA}", file=sys.stderr)
             blob = download(requests.Session(), CBG_METADATA)
-        pairs = nl_pairs_from_text(_decode_bdpm(blob).lstrip("\ufeff"))
+        pairs = nl_pairs_from_text(_decode_bdpm(blob).lstrip("\ufeff"), pills)
     elif args.country == "cz":
         import requests
         if args.source_file:

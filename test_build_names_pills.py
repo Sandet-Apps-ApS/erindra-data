@@ -57,6 +57,16 @@ class Lists(unittest.TestCase):
         self.assertEqual(marked(b.es_pairs_from_files, io.BytesIO(es.XML), io.BytesIO(es.PA)), {"yasmin"})
         self.assertEqual({n for n in marked(lambda t, p: b.pl_pairs_from_text(t, "2026-12-16", p), pl.CSV)}, {"yasmin"})
 
+    def test_hormone_therapy_with_the_same_substances_is_not_marked(self):
+        pills = set()
+        b.mark_pill(pills, ["Climen"], atc="G03HB01")
+        b.mark_pill(pills, ["Velbienne 1 mg/2 mg"], substances=["dienogest", "estradiol valerate"])
+        b.mark_pill(pills, ["Orgametril"], substances=["lynestrenol"])
+        self.assertEqual(pills, set())
+        b.mark_pill(pills, ["Diane"], atc="G03HB01")
+        b.mark_pill(pills, ["Qlaira"], substances=["dienogest", "estradiol valerate"])
+        self.assertEqual(pills, {"diane", "qlaira"})
+
     def test_finalize_marks_after_reading_the_pairs(self):
         pills = set()
 
