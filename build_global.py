@@ -62,15 +62,19 @@ ENGLISH = ["gb", "ie", "au", "nz", "ca", "sg", "ch", "us"]  # substance names in
 def global_names(lists: dict[str, list]) -> list[list]:
     """lists: country -> [[name, substance|None], ...]. Keeps names found in at least
     MIN_COUNTRIES countries (compared without case and accents). The spelling comes from the
-    highest-ranked list in PRIORITY, the substance from the first English list that has one."""
+    highest-ranked list in PRIORITY, the substance from the first English list that has one. A name
+    marked as a contraceptive pill in any of the lists keeps the mark."""
     rank = {c: i for i, c in enumerate(PRIORITY)}
     countries: dict[str, set] = {}
     spelling: dict[str, tuple[int, str]] = {}
     subs: dict[str, dict[str, str]] = {}
+    pills: set[str] = set()
     for country, names in lists.items():
         r = rank.get(country, len(PRIORITY))
-        for name, sub in names:
+        for name, sub, *marks in names:
             key = b._fold_ascii(name)
+            if b.PILL in marks:
+                pills.add(key)
             countries.setdefault(key, set()).add(country)
             if key not in spelling or r < spelling[key][0]:
                 spelling[key] = (r, name)
@@ -85,7 +89,7 @@ def global_names(lists: dict[str, list]) -> list[list]:
         name = spelling[key][1]
         if sub and b._fold_ascii(sub) == key:
             sub = None
-        out.append([name, sub])
+        out.append([name, sub, b.PILL] if key in pills else [name, sub])
     return sorted(out, key=lambda p: p[0].casefold())
 
 

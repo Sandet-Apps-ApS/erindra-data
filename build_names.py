@@ -35,6 +35,9 @@ Sources:
 
 Wire format (what the app decodes):
   {"country": "no", "version": "2026-12-01", "source": "...", "names": [["Ritalin", "metylfenidat"], ["Paracet", null], ...]}
+Contraceptive pills carry a third element, "pill": ["Yasmin", "drospirenon og etinyløstradiol", "pill"].
+The app only uses it to list pills first when the user has chosen "P-piller". App versions from
+before the mark read the first two elements and ignore it.
 """
 from __future__ import annotations
 
@@ -120,8 +123,71 @@ def clean_substance(sub: str | None) -> str | None:
     return low
 
 
-def finalize(pairs, country: str) -> dict:
-    """Dedupe case-insensitively (first spelling wins, a substance fills in if missing), sort."""
+# --- Contraceptive pills -------------------------------------------------------------------------
+
+PILL = "pill"
+# Hormonal contraceptives taken as tablets: combined (G03AA, G03AB) except the patch (G03AA13), and
+# the progestogen-only tablets in G03AC (not implants or injections). Morning-after pills (G03AD),
+# rings and coils are left out. G03HB01 is Diane and its copies, sold in the same 21-day packs.
+PILL_ATC = re.compile(r"G03AA(?!13)\d\d|G03AB\d\d|G03AC(01|02|03|09|10)|G03HB01")
+ATC5 = re.compile(r"[A-Z]\d\d[A-Z]{2}\d\d")
+# For sources without ATC codes. Matched without accents, so one stem covers every language.
+_ETHINYLESTRADIOL = re.compile(r"a?eth?inyl[ -]?o?estradiol|etinil[ -]?estradiol|etinyl[ -]?o?stradiol|aethinylestradiol")
+_PILL_PROGESTOGEN = re.compile(r"(?<!eto)norgestrel|de[sz]ogestrel|gestoden|drospiren|norgestimat|noreth?ister|"
+                               r"norethindron|noretindron|dienogest|lynestren|linestren|chlormadin|clormadin|"
+                               r"[ck]yproteron|ciproteron|eth?[iy]nodiol|nomegestrol")
+_PILL_WITH_ESTRADIOL = re.compile(r"dienogest|nomegestrol")
+# Same active substances as a pill, but hormone therapy or treatment of bleeding: Climen shares its
+# ATC code with Diane, the dienogest ones share their substances with Qlaira, Orgametril is
+# lynestrenol 5 mg, Progyluton and the femhrt copies are hormone therapy, Twirla is a patch.
+_NOT_PILLS = re.compile(r"(climen|climodien|lafamme|velbienne|mevaren|orgametril|progyluton|femhrt|"
+                        r"fyavolv|jinteli|jevantique|twirla)\b")
+_PILL_ALONE = re.compile(r"de[sz]ogestrel|drospiren|(?<!levo)norgestrel|eth?[iy]nodiol|lynestrenol")
+_NORETHISTERONE = re.compile(r"noreth?ister|norethindron|noretindron")
+_MICRO = r"\s*(mcg|micro|mikro|µg|μg|ug)"
+
+
+def is_pill(atc: str = "", substances=(), strength: str = "") -> bool:
+    """Is this product a contraceptive pill? The ATC code decides when the source has one, else the
+    active substances. Norethisterone and levonorgestrel alone are pills only in the minipill
+    strength (0.35 mg and 0.03 mg): the higher ones are other medicines or morning-after pills."""
+    m = ATC5.match((atc or "").strip().upper())
+    if m:
+        return bool(PILL_ATC.fullmatch(m.group(0)))
+    subs = sorted({_fold_ascii(x).strip() for x in substances if x and x.strip()})
+    # One text may hold several substances ("Ethinylestradiol + Levonorgestrel").
+    subs = [p.strip() for x in subs for p in re.split(r"\+|/|&|;|,|\b(?:with|and)\b", x) if p.strip()]
+    text = " + ".join(subs)
+    if _ETHINYLESTRADIOL.search(text):
+        return bool(_PILL_PROGESTOGEN.search(text))
+    if "estetrol" in text:
+        return "drospiren" in text
+    if "estradiol" in text:
+        return len(subs) == 2 and bool(_PILL_WITH_ESTRADIOL.search(text))
+    if len(set(subs)) != 1:
+        return False
+    if _PILL_ALONE.search(text):
+        return True
+    low = (strength or "").casefold()
+    if _NORETHISTERONE.search(text):
+        return bool(re.search(r"(?<![\d.,])(0?[.,]35\s*mg|350" + _MICRO + ")", low))
+    if "levonorgestrel" in text:
+        return bool(re.search(r"(?<![\d.,])(0?[.,]03\s*mg|30" + _MICRO + ")", low))
+    return False
+
+
+def mark_pill(pills: set | None, names, **product) -> None:
+    """Remembers the names of a contraceptive pill, for finalize()."""
+    if pills is None or not is_pill(**product):
+        return
+    names = [clean_name(n).casefold() for n in names if n]
+    if not any(_NOT_PILLS.match(n) for n in names):
+        pills.update(names)
+
+
+def finalize(pairs, country: str, pills: set | None = None) -> dict:
+    """Dedupe case-insensitively (first spelling wins, a substance fills in if missing), sort.
+    `pills` is filled while `pairs` is read, so it is only looked at afterwards."""
     by_key: dict[str, list] = {}
     for name, sub in pairs:
         name = clean_name(name)
@@ -137,6 +203,9 @@ def finalize(pairs, country: str) -> dict:
             by_key[key] = [name, sub]
         elif by_key[key][1] is None and sub:
             by_key[key][1] = sub
+    for key in pills or ():
+        if key in by_key:
+            by_key[key].append(PILL)
     names = sorted(by_key.values(), key=lambda p: p[0].casefold())
     if len(names) < MIN_NAMES[country]:
         raise SystemExit(f"{country}: kun {len(names)} navne (< {MIN_NAMES[country]}). "
@@ -150,11 +219,12 @@ def finalize(pairs, country: str) -> dict:
 
 # --- Danmark -----------------------------------------------------------------------------------
 
-def dk_pairs(medicinpriser_path: str):
+def dk_pairs(medicinpriser_path: str, pills: set | None = None):
     data = json.load(gzip.open(medicinpriser_path))
     for rec in data["records"].values():
         if (rec.get("atc") or "").upper().startswith("Q"):
             continue  # veterinary
+        mark_pill(pills, [rec["navn"]], atc=rec.get("atc") or "")
         yield rec["navn"], rec.get("aktivstof")
 
 
@@ -164,19 +234,20 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def no_pairs_from_xml(stream):
+def no_pairs_from_xml(stream, pills: set | None = None):
     """Streams FEST's M30 XML. Each OppfLegemiddelMerkevare (a trade-name entry) holds a Status
     and a LegemiddelMerkevare with Varenavn (the trade name) and Atc (its DN is the substance /
     ATC text in Norwegian). Only active entries (Status V="A") are kept."""
     status = None
     varenavn = None
     atc_dn = None
+    atc_code = ""
     depth_in_merkevare = False
     for event, elem in iterparse(stream, events=("start", "end")):
         tag = _local(elem.tag)
         if event == "start":
             if tag == "OppfLegemiddelMerkevare":
-                status, varenavn, atc_dn = None, None, None
+                status, varenavn, atc_dn, atc_code = None, None, None, ""
                 depth_in_merkevare = True
             continue
         if not depth_in_merkevare:
@@ -188,14 +259,16 @@ def no_pairs_from_xml(stream):
             varenavn = (elem.text or "").strip()
         elif tag == "Atc" and atc_dn is None:
             atc_dn = elem.get("DN")
+            atc_code = elem.get("V") or ""
         elif tag == "OppfLegemiddelMerkevare":
             if varenavn and status in (None, "A"):
+                mark_pill(pills, [varenavn], atc=atc_code)
                 yield varenavn, atc_dn
             depth_in_merkevare = False
             elem.clear()
 
 
-def no_pairs(zip_bytes: bytes):
+def no_pairs(zip_bytes: bytes, pills: set | None = None):
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
         xml_names = [n for n in z.namelist() if n.lower().endswith(".xml")]
         if not xml_names:
@@ -203,12 +276,12 @@ def no_pairs(zip_bytes: bytes):
         # The full extract is the largest XML in the archive.
         xml_name = max(xml_names, key=lambda n: z.getinfo(n).file_size)
         with z.open(xml_name) as f:
-            yield from no_pairs_from_xml(f)
+            yield from no_pairs_from_xml(f, pills)
 
 
 # --- USA (RxTerms) -----------------------------------------------------------------------------
 
-def us_pairs_from_rows(rows):
+def us_pairs_from_rows(rows, pills: set | None = None):
     """RxTerms rows (dicts keyed by the header). Brand rows name the brand and point at their
     generic via GENERIC_RXCUI; generic rows name the substance. Suppressed/retired rows skipped."""
     rows = [r for r in rows
@@ -222,12 +295,14 @@ def us_pairs_from_rows(rows):
         brand = (r.get("BRAND_NAME") or "").strip()
         if brand:
             sub = generic_by_rxcui.get(r.get("GENERIC_RXCUI"))
+            mark_pill(pills, [display or brand], substances=[sub or ""], strength=r.get("STRENGTH") or "")
             yield (display or brand), sub
         elif display:
+            mark_pill(pills, [display], substances=[display], strength=r.get("STRENGTH") or "")
             yield display, None
 
 
-def us_pairs(zip_bytes: bytes):
+def us_pairs(zip_bytes: bytes, pills: set | None = None):
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
         txt = [n for n in z.namelist()
                if re.search(r"RxTerms\d+\.txt$", n, re.IGNORECASE)]
@@ -235,7 +310,7 @@ def us_pairs(zip_bytes: bytes):
             raise SystemExit(f"RxTerms-zip uden RxTerms<dato>.txt: {z.namelist()}")
         with z.open(txt[0]) as f:
             text = io.TextIOWrapper(f, encoding="utf-8", errors="replace")
-            yield from us_pairs_from_rows(csv.DictReader(text, delimiter="|"))
+            yield from us_pairs_from_rows(csv.DictReader(text, delimiter="|"), pills)
 
 
 def latest_rxterms_url(session) -> str:
@@ -292,7 +367,7 @@ def gb_trade_name(amp_name: str, vmp_name: str) -> str:
     return name
 
 
-def gb_pairs_from_files(vtm_stream, vmp_stream, amp_stream):
+def gb_pairs_from_files(vtm_stream, vmp_stream, amp_stream, pills: set | None = None):
     """Names from dm+d: every trade name (AMP) that is normally available, plus the generic name
     (VTM) behind it. Devices and appliances have no VTM and are skipped, as are invalid entries."""
     vtm = {r["VTMID"]: r["NM"] for r in _records(vtm_stream, "VTM")
@@ -310,6 +385,7 @@ def gb_pairs_from_files(vtm_stream, vmp_stream, amp_stream):
         if not v or not r.get("NM"):
             continue
         vmp_name, generic = v
+        mark_pill(pills, [generic, gb_trade_name(r["NM"], vmp_name)], substances=[generic], strength=vmp_name)
         if generic not in seen_generic:
             seen_generic.add(generic)
             yield generic, None
@@ -338,14 +414,14 @@ def _find_member(zips, prefix: str):
     return None
 
 
-def gb_pairs(zip_bytes: bytes):
+def gb_pairs(zip_bytes: bytes, pills: set | None = None):
     z = zipfile.ZipFile(io.BytesIO(zip_bytes))
     files = {p: _find_member([z], p) for p in ("f_vtm2_", "f_vmp2_", "f_amp2_")}
     missing = [p for p, b in files.items() if b is None]
     if missing:
         raise SystemExit(f"dm+d-zip mangler {missing}: {z.namelist()[:20]}")
     yield from gb_pairs_from_files(io.BytesIO(files["f_vtm2_"]), io.BytesIO(files["f_vmp2_"]),
-                                   io.BytesIO(files["f_amp2_"]))
+                                   io.BytesIO(files["f_amp2_"]), pills)
 
 
 def latest_dmd_url(session) -> str:
@@ -372,7 +448,8 @@ DPD_DRUG_COLS = ["DRUG_CODE", "PRODUCT_CATEGORIZATION", "CLASS", "DRUG_IDENTIFIC
                  "LAST_UPDATE_DATE", "AI_GROUP_NO", "CLASS_F", "BRAND_NAME_F", "DESCRIPTOR_F"]
 DPD_STATUS_COLS = ["DRUG_CODE", "CURRENT_STATUS_FLAG", "STATUS", "HISTORY_DATE", "STATUS_F",
                    "LOT_NUMBER", "EXPIRATION_DATE"]
-DPD_INGRED_COLS = ["DRUG_CODE", "ACTIVE_INGREDIENT_CODE", "INGREDIENT"]
+DPD_INGRED_COLS = ["DRUG_CODE", "ACTIVE_INGREDIENT_CODE", "INGREDIENT", "INGREDIENT_SUPPLIED_IND",
+                   "STRENGTH", "STRENGTH_UNIT"]
 # Short all-consonant tokens and these stay upper case: "Adderall XR", "Hyzaar DS", "Ventolin HFA".
 CA_KEEP_UPPER = {"HFA", "ODT", "HCT", "HCTZ", "EC", "ER", "XR", "XL", "SR", "CR", "LA", "DS", "PM",
                  "AM", "MR", "IR", "CD", "LP", "ES", "XC", "OD", "II", "III", "IV", "HP", "MAX"}
@@ -423,16 +500,18 @@ def _is_house_generic(name: str, substance: str | None) -> bool:
     return bool(m) and m.group(2).startswith(sub)
 
 
-def ca_pairs_from_texts(drug: str, status: str, ingred: str):
+def ca_pairs_from_texts(drug: str, status: str, ingred: str, pills: set | None = None):
     """Human products whose current status is MARKETED: the brand name (EN and, when it differs,
     FR) with its single active ingredient, plus that ingredient as a name of its own."""
     marketed = {r["DRUG_CODE"] for r in _dpd_rows(status, DPD_STATUS_COLS)
                 if r["CURRENT_STATUS_FLAG"].upper() == "Y" and r["STATUS"].upper() == "MARKETED"}
     ingredients: dict[str, list[str]] = {}
+    strengths: dict[str, str] = {}
     for r in _dpd_rows(ingred, DPD_INGRED_COLS):
         ing = PAREN_ANY.sub("", r["INGREDIENT"]).strip()
         if ing:
             ingredients.setdefault(r["DRUG_CODE"], []).append(ing)
+            strengths[r["DRUG_CODE"]] = f'{r["STRENGTH"]} {r["STRENGTH_UNIT"]}'
     seen_generic = set()
     for r in _dpd_rows(drug, DPD_DRUG_COLS):
         code = r["DRUG_CODE"]
@@ -442,6 +521,8 @@ def ca_pairs_from_texts(drug: str, status: str, ingred: str):
         substance = ca_title(ings[0]) if len(ings) == 1 else None
         if substance and not substance[:1].isalpha():
             substance = None
+        mark_pill(pills, [substance, _ca_clean(r["BRAND_NAME"]), _ca_clean(r["BRAND_NAME_F"])],
+                  substances=ings, strength=strengths.get(code, ""))
         if substance and substance.casefold() not in seen_generic:
             seen_generic.add(substance.casefold())
             yield substance, None
@@ -452,14 +533,14 @@ def ca_pairs_from_texts(drug: str, status: str, ingred: str):
             yield name, substance
 
 
-def ca_pairs(zip_bytes: bytes):
+def ca_pairs(zip_bytes: bytes, pills: set | None = None):
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
         def read(base: str) -> str:
             hits = [n for n in z.namelist() if n.rsplit("/", 1)[-1].lower() == base]
             if not hits:
                 raise SystemExit(f"DPD-zip mangler {base}: {z.namelist()}")
             return z.read(hits[0]).decode("utf-8-sig", errors="replace")
-        yield from ca_pairs_from_texts(read("drug.txt"), read("status.txt"), read("ingred.txt"))
+        yield from ca_pairs_from_texts(read("drug.txt"), read("status.txt"), read("ingred.txt"), pills)
 
 
 # --- Irland (HPRA) ------------------------------------------------------------------------------
@@ -505,7 +586,7 @@ def ie_clean(name: str) -> str:
     return ca_title(name)  # "ABASAGLAR" -> "Abasaglar"; mixed case left alone
 
 
-def ie_pairs_from_xml(stream):
+def ie_pairs_from_xml(stream, pills: set | None = None):
     """HPRA's authorised human medicines. Kept: MarketInfo "Marketed" or "Unknown" (centrally
     authorised EU products are mostly "Unknown"); "Not marketed" is left out. A generic named after
     its substance plus a company ("Atorvastatin Teva") collapses to the substance."""
@@ -528,6 +609,8 @@ def ie_pairs_from_xml(stream):
             continue  # AU authorised, TP transfer pending; anything else (WI withdrawn ...) out
         substance = subs[0] if len(set(s.casefold() for s in subs)) == 1 else None
         generic = ie_generic(substance) if substance else None
+        mark_pill(pills, [generic, ie_clean(fields.get("ProductName", ""))], substances=subs,
+                  strength=fields.get("ProductName", ""))
         if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
             seen_generic.add(generic.casefold())
             yield generic, None
@@ -539,8 +622,8 @@ def ie_pairs_from_xml(stream):
         yield name, generic
 
 
-def ie_pairs(xml_bytes: bytes):
-    yield from ie_pairs_from_xml(io.BytesIO(xml_bytes))
+def ie_pairs(xml_bytes: bytes, pills: set | None = None):
+    yield from ie_pairs_from_xml(io.BytesIO(xml_bytes), pills)
 
 
 # --- Frankrig (BDPM) ----------------------------------------------------------------------------
@@ -574,17 +657,19 @@ def _bdpm_rows(text: str):
             yield [c.strip() for c in line.split("\t")]
 
 
-def fr_pairs_from_texts(cis: str, compo: str):
+def fr_pairs_from_texts(cis: str, compo: str, pills: set | None = None):
     """Medicines with an active authorisation that are marketed ("Commercialisée"). The name is the
     part of the denomination before the strength and the comma: "DOLIPRANE 1000 mg, comprimé" ->
     "Doliprane". Homeopathic dilutions are left out. Generics named after their substance plus a
     lab ("PARACETAMOL BIOGARAN") collapse to the substance."""
     subs: dict[str, dict[str, list[str]]] = {}
+    doses: dict[str, str] = {}
     for r in _bdpm_rows(compo):
         if len(r) < 7 or not r[3]:
             continue
         kind = r[6].upper()  # SA active substance, FT therapeutic fraction (preferred)
         subs.setdefault(r[0], {}).setdefault(kind, []).append(r[3])
+        doses[r[0]] = r[4]
     seen_generic = set()
     for r in _bdpm_rows(cis):
         if len(r) < 7:
@@ -605,6 +690,7 @@ def fr_pairs_from_texts(cis: str, compo: str):
         if not name[:1].isalpha():
             continue
         name = ca_title(name)
+        mark_pill(pills, [generic, name], substances=names, strength=doses.get(code, ""))
         if generic and name.casefold().startswith(generic.casefold()):
             continue
         if generic and _fold_ascii(name).startswith(_fold_ascii(generic)):
@@ -642,7 +728,7 @@ def it_generic(substance: str) -> str:
     return g[:1].upper() + g[1:]
 
 
-def it_pairs_from_text(text: str):
+def it_pairs_from_text(text: str, pills: set | None = None):
     """AIFA's register of medicine packs ("Anagrafica"): products with STATO_AMMINISTRATIVO
     "Autorizzata". Name = DENOMINAZIONE (title-cased), substance = PA_ASSOCIATI when it is one
     substance. Generics named after the substance plus a company ("ATORVASTATINA DOC") collapse
@@ -660,6 +746,7 @@ def it_pairs_from_text(text: str):
         seen_name.add(key)
         single = pa and "/" not in pa and pa.upper() not in ("N.D.", "ND")
         generic = it_generic(pa) if single else None
+        mark_pill(pills, [generic, _ca_clean(denom)], atc=r.get("CODICE_ATC") or "", substances=[pa])
         if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
             seen_generic.add(generic.casefold())
             yield generic, None
@@ -705,7 +792,7 @@ def es_clean(name: str) -> str:
     return ca_title(name)
 
 
-def es_pairs_from_files(presc_stream, pa_stream):
+def es_pairs_from_files(presc_stream, pa_stream, pills: set | None = None):
     """Medicines that are authorised (cod_sitreg 1) and marketed (sw_comercializado 1). The name is
     des_nomco up to the strength or dose form: "CONCERTA 27 mg COMPRIMIDOS ..." -> "Concerta".
     Generics (sw_generico 1, "EFG") collapse to their single active substance."""
@@ -734,6 +821,8 @@ def es_pairs_from_files(presc_stream, pa_stream):
         if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
             seen_generic.add(generic.casefold())
             yield generic, None
+        mark_pill(pills, [generic, es_clean(f.get("des_nomco", ""))],
+                  substances=[substances.get(p, "") for p in pas], strength=f.get("des_nomco", ""))
         if f.get("sw_generico") == "1" and generic:
             continue  # "ATORVASTATINA CINFA 20 mg ... EFG"
         name = es_clean(f.get("des_nomco", ""))
@@ -746,19 +835,19 @@ def es_pairs_from_files(presc_stream, pa_stream):
         yield name, generic
 
 
-def es_pairs(zip_bytes: bytes):
+def es_pairs(zip_bytes: bytes, pills: set | None = None):
     z = zipfile.ZipFile(io.BytesIO(zip_bytes))
     with z.open("DICCIONARIO_PRINCIPIOS_ACTIVOS.xml") as pa:
         pa_bytes = pa.read()
     with z.open("Prescripcion.xml") as presc:
-        yield from es_pairs_from_files(presc, io.BytesIO(pa_bytes))
+        yield from es_pairs_from_files(presc, io.BytesIO(pa_bytes), pills)
 
 
 # --- Australien (PBS) ---------------------------------------------------------------------------
 # Permission from PBS (HPP Support, 14/12 2026): reuse incl. commercial, credit PBS.gov.au, no
 # implied endorsement. See docs/licenser/. Only PBS-subsidised medicines (no over-the-counter).
 
-def au_pairs_from_csv(text: str):
+def au_pairs_from_csv(text: str, pills: set | None = None):
     """PBS items for one schedule: drug_name (substance) and brand_name. A brand that is the
     substance plus a company ("APO-Atorvastatin", "Atorvastatin Sandoz") collapses to it."""
     seen_generic = set()
@@ -768,6 +857,7 @@ def au_pairs_from_csv(text: str):
         brand = (r.get("brand_name") or "").strip()
         single = drug and not re.search(r"\b(with|and)\b|,|\+|&", drug, re.IGNORECASE)
         generic = nz_generic(drug) if single else None
+        mark_pill(pills, [generic, _ca_clean(brand)], substances=[drug], strength=r.get("li_form") or "")
         if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
             seen_generic.add(generic.casefold())
             yield generic, None
@@ -833,7 +923,7 @@ def _latin_stem(g: str) -> str:
     return f[:-2] if f.endswith("um") else f
 
 
-def pl_pairs_from_text(text: str, today: str | None = None):
+def pl_pairs_from_text(text: str, today: str | None = None, pills: set | None = None):
     """Human medicinal products whose authorisation is open-ended ("Bezterminowe"), unknown or
     not yet expired. Parallel imports (IR) are the same brands and collapse by name. A name that
     is the substance plus a company ("Atorvastatin Teva") collapses to the substance's word."""
@@ -855,6 +945,8 @@ def pl_pairs_from_text(text: str, today: str | None = None):
             continue
         latin = r[ix["Nazwa powszechnie stosowana"]].strip()
         generic = pl_generic(latin) if latin and "+" not in latin else None
+        mark_pill(pills, [name, re.split(r"[\s-]", name)[0] if generic else None], substances=[latin],
+                  strength=r[ix["Moc"]] if "Moc" in ix else "")
         if generic:
             stem = _latin_stem(generic)
             first = re.split(r"[\s-]", name)[0]
@@ -877,7 +969,7 @@ def ch_clean(name: str) -> str:
     return name if name[:1].isalpha() else ""
 
 
-def ch_pairs_from_zip(zip_bytes: bytes):
+def ch_pairs_from_zip(zip_bytes: bytes, pills: set | None = None):
     """Authorised (status Z) human medicines (HAM) from Swissmedic's open data. The substance is
     the ATC level-5 description (English INN), left out for combinations."""
     z = zipfile.ZipFile(io.BytesIO(zip_bytes))
@@ -901,11 +993,13 @@ def ch_pairs_from_zip(zip_bytes: bytes):
         if len(name) < 2:
             continue
         generic = atc.get(p.get("ATC_CODE", ""))
+        mark_pill(pills, [name], atc=p.get("ATC_CODE", ""))
         if generic:
             stem = _fold_ascii(generic)
             first = re.split(r"[\s-]", name)[0]
             ff = _fold_ascii(first)
             if len(ff) >= 5 and stem.startswith(ff[:len(ff) - 1]) and len(ff) >= len(stem) - 2:
+                mark_pill(pills, [first], atc=p.get("ATC_CODE", ""))
                 if ff not in seen_generic:  # "Methylphenidat Sandoz" -> "Methylphenidat"
                     seen_generic.add(ff)
                     yield first, None
@@ -949,7 +1043,7 @@ def cz_title(name: str) -> str:
     return re.sub(r"[^\W\d_]+", word, name)
 
 
-def cz_pairs_from_zip(zip_bytes: bytes):
+def cz_pairs_from_zip(zip_bytes: bytes, pills: set | None = None):
     """Registered (REG "R") products with at least one pack supplied lately (DODAVKY "1"). The
     substance is the Czech name of the single active substance; combinations get none."""
     z = zipfile.ZipFile(io.BytesIO(zip_bytes))
@@ -961,11 +1055,13 @@ def cz_pairs_from_zip(zip_bytes: bytes):
         return csv.DictReader(io.StringIO(z.read(member).decode("cp1250", errors="replace")), delimiter=";")
 
     latky = {}
+    english = {}  # every substance in English, also in combinations
     homeopathic = set()
     for r in rows("dlp_lecivelatky.csv"):
         cz, en = (r.get("NAZEV") or "").strip(), (r.get("NAZEV_EN") or "").strip()
         if "homeopath" in (cz + en + (r.get("NAZEV_INN") or "")).casefold():
             homeopathic.add(r["KOD_LATKY"])
+        english[r["KOD_LATKY"]] = en or cz
         # One-word Czech names read best ("PARACETAMOL", "METHYLFENIDÁT-HYDROCHLORID"); salts in
         # Czech are genitive phrases ("sodná sůl levothyroxinu"), so use the English INN for those.
         if cz and len(cz.split()) == 1:
@@ -988,6 +1084,7 @@ def cz_pairs_from_zip(zip_bytes: bytes):
         if len(name) < 2 or not name[:1].isalpha():
             continue
         generic = (latky.get(next(iter(subs))) or None) if len(subs) == 1 else None
+        mark_pill(pills, [generic, name], substances=[english.get(x, "") for x in subs], strength=r.get("SILA") or "")
         if (name, generic) in seen:
             continue
         seen.add((name, generic))
@@ -1018,7 +1115,7 @@ def nl_clean(name: str) -> str:
     return name if name[:1].isalpha() else ""
 
 
-def nl_pairs_from_text(text: str):
+def nl_pairs_from_text(text: str, pills: set | None = None):
     """CBG's metadata.csv (pipe-separated): every product registered in the Netherlands, also the
     centrally authorised ones (EU/). Homeopathic registrations (RVH) are left out. The substance is
     the English ATC name when the product has one active substance. A name that is the substance
@@ -1036,6 +1133,7 @@ def nl_pairs_from_text(text: str):
             continue
         atc = (r.get("ATC") or "").strip()
         werk = (r.get("WERKZAMESTOFFEN") or "").strip()
+        mark_pill(pills, [name], atc=atc)
         generic = None
         m = re.match(r"([A-Z]\d\d[A-Z]{2}\d\d)\s*-\s*(.+)$", atc)
         if m and werk and "#" not in werk and not re.search(r"combination|\band\b|,", m.group(2), re.IGNORECASE):
@@ -1044,6 +1142,7 @@ def nl_pairs_from_text(text: str):
             first = re.split(r"[\s-]", name)[0]
             ff, stem = _fold_ascii(first), _fold_ascii(generic)
             if len(ff) >= 5 and (ff.startswith(stem) or stem.startswith(ff[:len(ff) - 1])) and len(ff) >= len(stem) - 2:
+                mark_pill(pills, [first], atc=atc)
                 if ff not in seen_generic:  # "Atorvastatine Sandoz" -> "Atorvastatine"
                     seen_generic.add(ff)
                     yield first, None
@@ -1070,7 +1169,7 @@ def sg_generic(ingredient: str) -> str | None:
     return ie_generic(s.lower())
 
 
-def sg_pairs_from_csv(text: str):
+def sg_pairs_from_csv(text: str, pills: set | None = None):
     """HSA's register of therapeutic products. Product names carry form and strength in capitals
     ("CONCERTA EXTENDED-RELEASE TABLET 36 mg"); these are cut away."""
     for r in csv.DictReader(io.StringIO(text)):
@@ -1079,6 +1178,8 @@ def sg_pairs_from_csv(text: str):
         if len(name) < 2:
             continue
         generic = sg_generic(r.get("Activeingredients") or "")
+        mark_pill(pills, [generic, name], atc=r.get("ATCCode") or "",
+                  substances=(r.get("Activeingredients") or "").split("&&"))
         if generic and (_fold_ascii(name).startswith(_fold_ascii(generic))
                         or _is_house_generic(name, generic)):
             yield generic, None
@@ -1108,7 +1209,7 @@ def nz_generic(chemical: str) -> str:
     return ie_generic(c)
 
 
-def nz_pairs_from_xml(stream):
+def nz_pairs_from_xml(stream, pills: set | None = None):
     """Pharmac's Community Pharmaceutical Schedule (funded medicines): every chemical, plus each
     brand under it. The <Delisted> part is left out. A brand that is just the chemical with a
     company tag ("Apo-Atorvastatin") collapses to the chemical."""
@@ -1129,11 +1230,15 @@ def nz_pairs_from_xml(stream):
             if generic and generic[:1].isalpha() and generic.casefold() not in seen_generic:
                 seen_generic.add(generic.casefold())
                 yield generic, None
+            form = ""  # "Tab 350 mcg": the formulation the brands below belong to
             for brand in chem.iter():
+                if _local(brand.tag) == "Formulation":
+                    form = next((c.text or "" for c in brand if _local(c.tag) == "Name"), "")
                 if _local(brand.tag) != "Brand":
                     continue
                 bname = next((c.text or "" for c in brand if _local(c.tag) == "Name"), "")
                 name = _ca_clean(bname)
+                mark_pill(pills, [generic, name], substances=[cname], strength=form)
                 if len(name) < 2:
                     continue
                 if generic and (name.casefold() == generic.casefold()
@@ -1143,8 +1248,8 @@ def nz_pairs_from_xml(stream):
                 yield name, generic
 
 
-def nz_pairs(xml_bytes: bytes):
-    yield from nz_pairs_from_xml(io.BytesIO(xml_bytes))
+def nz_pairs(xml_bytes: bytes, pills: set | None = None):
+    yield from nz_pairs_from_xml(io.BytesIO(xml_bytes), pills)
 
 
 def latest_pharmac_url(session) -> str:
@@ -1186,16 +1291,17 @@ def main():
     ap.add_argument("--plain", action="store_true", help="write plain JSON (for the app bundle)")
     args = ap.parse_args()
 
+    pills: set[str] = set()
     if args.country == "pl":
         import requests
         blob = (open(args.source_file, "rb").read() if args.source_file
                 else (print(f"Henter {PL_RPL_CSV}", file=sys.stderr), download(requests.Session(), PL_RPL_CSV))[1])
-        pairs = pl_pairs_from_text(blob.decode("utf-8-sig"))
+        pairs = pl_pairs_from_text(blob.decode("utf-8-sig"), pills=pills)
     elif args.country == "ch":
         import requests
         blob = (open(args.source_file, "rb").read() if args.source_file
                 else (print(f"Henter {SWISSMEDIC_OGD}", file=sys.stderr), download(requests.Session(), SWISSMEDIC_OGD))[1])
-        pairs = ch_pairs_from_zip(blob)
+        pairs = ch_pairs_from_zip(blob, pills)
     elif args.country == "nl":
         import requests
         if args.source_file:
@@ -1203,7 +1309,7 @@ def main():
         else:
             print(f"Henter {CBG_METADATA}", file=sys.stderr)
             blob = download(requests.Session(), CBG_METADATA)
-        pairs = nl_pairs_from_text(_decode_bdpm(blob).lstrip("\ufeff"))
+        pairs = nl_pairs_from_text(_decode_bdpm(blob).lstrip("\ufeff"), pills)
     elif args.country == "cz":
         import requests
         if args.source_file:
@@ -1213,17 +1319,17 @@ def main():
             url = latest_dlp_url(sess)
             print(f"Henter {url}", file=sys.stderr)
             blob = download(sess, url)
-        pairs = cz_pairs_from_zip(blob)
+        pairs = cz_pairs_from_zip(blob, pills)
     elif args.country == "sg":
         import requests
         text = (open(args.source_file, encoding="utf-8-sig").read() if args.source_file
                 else sg_csv(requests.Session()))
-        pairs = sg_pairs_from_csv(text)
+        pairs = sg_pairs_from_csv(text, pills)
     elif args.country == "au":
         import requests
         text = (open(args.source_file, encoding="utf-8-sig").read() if args.source_file
                 else au_items_csv(requests.Session()))
-        pairs = au_pairs_from_csv(text)
+        pairs = au_pairs_from_csv(text, pills)
     elif args.country == "it":
         import requests
         if args.source_file:
@@ -1231,7 +1337,7 @@ def main():
         else:
             print(f"Henter {AIFA_CONFEZIONI_URL}", file=sys.stderr)
             blob = download(requests.Session(), AIFA_CONFEZIONI_URL)
-        pairs = it_pairs_from_text(_decode_bdpm(blob))
+        pairs = it_pairs_from_text(_decode_bdpm(blob), pills)
     elif args.country == "fr":
         import requests
         s = requests.Session()
@@ -1239,11 +1345,11 @@ def main():
         for f in ("CIS_bdpm.txt", "CIS_COMPO_bdpm.txt"):
             print(f"Henter {BDPM_BASE}{f}", file=sys.stderr)
             texts.append(_decode_bdpm(download(s, BDPM_BASE + f)))
-        pairs = fr_pairs_from_texts(*texts)
+        pairs = fr_pairs_from_texts(*texts, pills)
     elif args.country == "dk":
         if not args.medicinpriser:
             raise SystemExit("--medicinpriser kræves for dk")
-        pairs = dk_pairs(args.medicinpriser)
+        pairs = dk_pairs(args.medicinpriser, pills)
     else:
         if args.source_file:
             blob = open(args.source_file, "rb").read()
@@ -1272,16 +1378,16 @@ def main():
                     raise SystemExit(f"dm+d-download fejlede ({type(e).__name__}).") from None
                 raise
         pairs = {"no": no_pairs, "us": us_pairs, "gb": gb_pairs, "ca": ca_pairs, "ie": ie_pairs,
-                 "nz": nz_pairs, "es": es_pairs}[args.country](blob)
+                 "nz": nz_pairs, "es": es_pairs}[args.country](blob, pills)
 
-    result = finalize(pairs, args.country)
+    result = finalize(pairs, args.country, pills)
     raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     payload = raw if args.plain else gzip.compress(raw, mtime=0)
     if len(payload) > MAX_BYTES:
         raise SystemExit(f"{args.country}: {len(payload)} bytes > {MAX_BYTES}. Udgiver ikke.")
     with open(args.out, "wb") as f:
         f.write(payload)
-    print(f"{args.country}: {len(result['names'])} navne, {len(payload)} bytes -> {args.out}",
+    print(f"{args.country}: {len(result['names'])} navne, {sum(len(n) > 2 for n in result['names'])} p-piller, {len(payload)} bytes -> {args.out}",
           file=sys.stderr)
 
 

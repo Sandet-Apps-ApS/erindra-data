@@ -13,6 +13,10 @@ Attribution: Data: Lægemiddelstyrelsen / Medicinpriser.
 `build_names.py` laver små navnelister, som appen foreslår medicinnavne fra, mens man taster.
 Én fil pr. land på release-tagget `navnelister` (aldrig "latest"):
 
+P-piller har et tredje felt, `"pill"`, så appen kan vise dem først, når man har valgt P-piller. ATC-koden
+afgør det, hvor kilden har en, ellers de aktive stoffer (`is_pill`). Ældre appversioner læser kun de to
+første felter.
+
 - `names-dk.json.gz` fra Lægemiddelstyrelsen / Medicinpriser (dette repos eget datasæt)
 - `names-no.json.gz` fra FEST, Direktoratet for medisinske produkter (DMP), NLOD 2.0
 - `names-us.json.gz` fra RxTerms, U.S. National Library of Medicine (NLM). NLM står ikke inde for appen.

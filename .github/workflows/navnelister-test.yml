@@ -29,43 +29,72 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -p "test_build_names_*.py" -v
 
+      # One source being down must not hide the result for the others: the steps below run anyway,
+      # and the job still turns red.
+      - name: Byg Norge (FEST) for real
+        if: ${{ !cancelled() }}
+        run: python build_names.py --country no --out names-no.json.gz
+
+      - name: Byg USA (RxTerms) for real
+        if: ${{ !cancelled() }}
+        run: python build_names.py --country us --out names-us.json.gz
+
       - name: Byg Canada (Health Canada DPD) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country ca --out names-ca.json.gz
 
       - name: Byg Irland (HPRA) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country ie --out names-ie.json.gz
 
+      - name: Irlands kilde, hvis den ikke kunne læses
+        if: ${{ failure() }}
+        run: |
+          curl -sSL -D - -o ie.xml https://assets.hpra.ie/products/xml/latestHumanlist.xml
+          wc -c ie.xml; head -c 1500 ie.xml
+
       - name: Byg Frankrig (BDPM) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country fr --out names-fr.json.gz
 
       - name: Byg New Zealand (Pharmac) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country nz --out names-nz.json.gz
 
       - name: Byg Italien (AIFA) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country it --out names-it.json.gz
 
       - name: Byg Spanien (AEMPS) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country es --out names-es.json.gz
 
       - name: Byg Australien (PBS) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country au --out names-au.json.gz
 
       - name: Byg Polen (Rejestr Produktów Leczniczych) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country pl --out names-pl.json.gz
 
       - name: Byg Schweiz (Swissmedic) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country ch --out names-ch.json.gz
 
       - name: Byg Singapore (HSA) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country sg --out names-sg.json.gz
 
       - name: Byg Tjekkiet (SÚKL) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country cz --out names-cz.json.gz
 
       - name: Byg Holland (CBG-MEB) for real
+        if: ${{ !cancelled() }}
         run: python build_names.py --country nl --out names-nl.json.gz
 
       - name: Byg fælles liste for real
+        if: ${{ !cancelled() }}
         run: |
           python build_global.py --lists . --out-dir global
           ls global | wc -l
@@ -79,7 +108,22 @@ jobs:
               print(f"{q:>12}: {[x for x in n if x[0].lower().startswith(q.lower())][:5]}")
           PY
 
+      - name: P-piller er mærket i hver liste
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          import glob, gzip, json
+          for path in sorted(glob.glob("names-*.json.gz")) + ["global/names-de.json.gz"]:
+              names = json.load(gzip.open(path))["names"]
+              pills = [n[0] for n in names if len(n) > 2]
+              print(f"== {path}: {len(pills)} p-piller af {len(names)}: {', '.join(pills)}")
+              assert 3 <= len(pills) <= 400, (path, len(pills))
+              wrong = {"mirena", "kyleena", "nuvaring", "evra", "ellaone", "depo-provera", "nexplanon", "activelle"} & {p.casefold() for p in pills}
+              assert not wrong, (path, wrong)
+          PY
+
       - name: Stikprøver
+        if: ${{ !cancelled() }}
         run: |
           python - <<'PY'
           import gzip, json
@@ -97,6 +141,8 @@ jobs:
                     "sg": ["Concerta", "Ritalin", "Medikinet", "Panadol", "Pamol", "Nurofen", "Euthyrox", "Eltroxin", "Yasmin", "Microgynon", "Lipitor", "Atorvastatin", "Paracetamol", "Methylphenid"],
                     "au": ["Vyvanse", "Ritalin", "Concerta", "Levlen", "Microgynon", "Yaz", "Lipitor", "Eltroxin", "Ventolin", "Atorvastatin", "Paracetamol", "APO-"]}
           for c, qs in probes.items():
+              if not __import__("os").path.exists(f"names-{c}.json.gz"):
+                  print(f"== {c}: ikke bygget"); continue
               d = json.load(gzip.open(f"names-{c}.json.gz"))
               names = d["names"]
               print(f"== {c}: {len(names)} navne, version {d['version']}")
@@ -110,6 +156,7 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: navnelister
           path: names-*.json.gz
