@@ -62,6 +62,8 @@ class Lists(unittest.TestCase):
         b.mark_pill(pills, ["Climen"], atc="G03HB01")
         b.mark_pill(pills, ["Velbienne 1 mg/2 mg"], substances=["dienogest", "estradiol valerate"])
         b.mark_pill(pills, ["Orgametril"], substances=["lynestrenol"])
+        b.mark_pill(pills, ["Progyluton"], atc="G03AA06")
+        b.mark_pill(pills, ["TWIRLA 3 COUNT WEEKLY PATCH"], substances=["ethinyl estradiol", "levonorgestrel"])
         self.assertEqual(pills, set())
         b.mark_pill(pills, ["Diane"], atc="G03HB01")
         b.mark_pill(pills, ["Qlaira"], substances=["dienogest", "estradiol valerate"])

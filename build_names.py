@@ -139,8 +139,9 @@ _PILL_PROGESTOGEN = re.compile(r"(?<!eto)norgestrel|de[sz]ogestrel|gestoden|dros
 _PILL_WITH_ESTRADIOL = re.compile(r"dienogest|nomegestrol")
 # Same active substances as a pill, but hormone therapy or treatment of bleeding: Climen shares its
 # ATC code with Diane, the dienogest ones share their substances with Qlaira, Orgametril is
-# lynestrenol 5 mg.
-_NOT_PILLS = re.compile(r"(climen|climodien|lafamme|velbienne|mevaren|orgametril)\b")
+# lynestrenol 5 mg, Progyluton and the femhrt copies are hormone therapy, Twirla is a patch.
+_NOT_PILLS = re.compile(r"(climen|climodien|lafamme|velbienne|mevaren|orgametril|progyluton|femhrt|"
+                        r"fyavolv|jinteli|jevantique|twirla)\b")
 _PILL_ALONE = re.compile(r"de[sz]ogestrel|drospiren|(?<!levo)norgestrel|eth?[iy]nodiol|lynestrenol")
 _NORETHISTERONE = re.compile(r"noreth?ister|norethindron|noretindron")
 _MICRO = r"\s*(mcg|micro|mikro|µg|μg|ug)"
